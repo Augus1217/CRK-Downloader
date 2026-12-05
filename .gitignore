@@ -1,3 +1,5 @@
 archive/
 download_state.json
 CKMirror/
+__pycache__/
+*.pyc
