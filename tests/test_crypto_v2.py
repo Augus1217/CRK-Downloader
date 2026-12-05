@@ -36,6 +36,9 @@ def test_sniff_kinds():
     assert sniff(b"PK\x03\x04...") == "zip"
     assert sniff(b"RIFF....") == "riff"
     assert sniff(b'{"a":1}') == "json"
+    assert sniff(b"[]") == "json"          # empty array: real server placement assets
+    assert sniff(b"{}") == "json"
+    assert sniff(b'{\n "a": 1\n}') == "json"  # pretty-printed (server manifests)
     assert sniff(b"\x00\x01\x02") is None
 
 

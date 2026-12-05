@@ -6,6 +6,13 @@ import sys
 from pathlib import Path
 
 
+def _hex_bytes(value: str) -> bytes:
+    try:
+        return bytes.fromhex(value)
+    except ValueError:
+        raise argparse.ArgumentTypeError(f"not a hex string: {value!r}") from None
+
+
 def _add_common(p: argparse.ArgumentParser):
     p.add_argument("--xapk", "-x", required=True, help="path to CookieRun Kingdom .xapk (or extracted dir)")
     p.add_argument("--out", "-o", default="Extracted", help="output directory")
@@ -19,7 +26,7 @@ def _add_common(p: argparse.ArgumentParser):
 def build_parser() -> argparse.ArgumentParser:
     ap = argparse.ArgumentParser(
         prog="ck-downloader",
-        description="CookieRun: Kingdom asset downloader/extractor (offline XAPK mode; DevPlay download in Phase 3)",
+        description="CookieRun: Kingdom asset downloader/extractor (offline XAPK mode + DevPlay CDN)",
     )
     sub = ap.add_subparsers(dest="cmd", required=True)
 
@@ -44,8 +51,22 @@ def build_parser() -> argparse.ArgumentParser:
     ps.add_argument("--limit", "-l", type=int, default=40)
     ps.add_argument("--no-strings", action="store_true", help="skip localization hits")
 
-    pd = sub.add_parser("download", help="download updated assets from CDN (Phase 3 — not implemented)")
-    pd.add_argument("--region", "-r", default="gl")
+    pd = sub.add_parser("download", help="download + decrypt the full asset set from the DevPlay CDN")
+    pd.add_argument("--resource-hash", "-rh", required=True,
+                    help="resource hash (7.11: Ui8B1i7Wu3oJl2ro, 7.9: MVVauiRBMCNE0lJd)")
+    pd.add_argument("--build-key", "-bk", default=None,
+                    help="per-version BuildKey (default: the 1.6.5 / 7.11 value)")
+    pd.add_argument("--prefix", default=None,
+                    help="pre-computed index prefix (40 hex) for historical roots whose BuildKey is unknown")
+    pd.add_argument("--out", "-o", default="cdndownload", help="output dir (dec/ + manifest.json + report.json)")
+    pd.add_argument("--only", default=None, help="only entries whose key contains this substring")
+    pd.add_argument("--list", "-l", default=None,
+                    help="JSON file with entries ({key,hash,size}) or bare keys to restrict to")
+    pd.add_argument("--limit", type=int, default=None, help="process only the first N entries")
+    pd.add_argument("--mk", type=_hex_bytes, default=None, help="MK hex override (64 hex chars)")
+    pd.add_argument("--salt", type=_hex_bytes, default=None, help="EpochSalt hex override (32 hex chars)")
+    pd.add_argument("--dry", action="store_true", help="fetch the manifest and report the plan, download nothing")
+    pd.add_argument("--keep-raw", action="store_true", help="also keep ciphertext under raw/")
 
     psn = sub.add_parser("sync", help="CI entry point: fetch latest XAPK from APKPure + extract + index + diff")
     psn.add_argument("--out", "-o", default="CKMirror", help="mirror root directory")
@@ -123,8 +144,26 @@ def main(argv: list[str] | None = None) -> int:
         return 0
 
     if args.cmd == "download":
-        print("download (DevPlay online mode) is Phase 3 — not implemented yet.", file=sys.stderr)
-        return 2
+        from .application.download import run_download
+
+        report = run_download(
+            args.resource_hash,
+            Path(args.out),
+            build_key=args.build_key,
+            prefix=args.prefix,
+            mk=args.mk,
+            salt=args.salt,
+            only=args.only,
+            list_file=args.list,
+            limit=args.limit,
+            dry=args.dry,
+            keep_raw=args.keep_raw,
+        )
+        print("\n==== DOWNLOAD RESULT ====")
+        for k in ("era", "entries_total", "entries_selected", "planned_bytes", "ok", "failed",
+                  "plaintext", "text", "v2", "legacy", "hash_mismatch", "bytes_in", "bytes_out", "elapsed_s"):
+            print(f"{k}: {report[k]}")
+        return 0
 
     if args.cmd == "sync":
         from .application.sync import run_sync

@@ -20,6 +20,7 @@ from __future__ import annotations
 
 import hashlib
 import hmac
+import json
 import struct
 import zlib
 
@@ -276,6 +277,12 @@ def sniff_container(pt: bytes) -> str | None:
         return "zip"
     if pt[:4] in (b"RIFF", b"FSB5", b"OggS"):
         return pt[:4].decode().lower()
-    if pt[:2] in (b'{"', b"[{"):
-        return "json"
+    # Any valid JSON document (incl. empty [] / {} and pretty-printed ones);
+    # json.loads is the actual gate, so this cannot false-positive on ciphertext.
+    if pt.lstrip()[:1] in (b"{", b"["):
+        try:
+            json.loads(pt)
+            return "json"
+        except (ValueError, UnicodeDecodeError):
+            return None
     return None

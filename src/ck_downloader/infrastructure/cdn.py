@@ -16,6 +16,8 @@ from __future__ import annotations
 import hashlib
 import io
 import json
+import urllib.error
+import urllib.parse
 import urllib.request
 import zipfile
 
@@ -32,6 +34,11 @@ def http_get(url: str, timeout: int = 60) -> bytes:
         return r.read()
 
 
+def quote_url(url: str) -> str:
+    """Escape characters (spaces etc.) that http.client rejects but the CDN serves."""
+    return urllib.parse.quote(url, safe="/:%?=&")
+
+
 def sha1u(b: bytes) -> str:
     return hashlib.sha1(b).hexdigest().upper()
 
@@ -41,23 +48,54 @@ def resource_key(resource_hash: str) -> str:
     return json.loads(http_get(f"{srv}/resourceKey.json").decode())
 
 
-def fetch_metadata(resource_hash: str, build_key: str = BUILDKEY_165):
-    """Return (srv, prefix, resource_key, files)."""
+def fetch_manifest(resource_hash: str, build_key: str | None = BUILDKEY_165,
+                   prefix: str | None = None) -> dict:
+    """Fetch a version's file list, for both CDN eras.
+
+    7.9+  : index/{prefix}/metadata.zip  (ZipCrypto, password = SHA1upper(RK+salt))
+    <=7.8 : index/{prefix}/metadata.json (plaintext; BuildKey is a literal UUID)
+
+    prefix: pre-computed index/files prefix (40 hex chars, with or without a
+    leading slash). Pass it for historical roots whose BuildKey is unknown --
+    e.g. recovered from an archived CDN URL. resourceKey.json is then not needed.
+
+    Returns {"srv", "prefix", "resource_key", "files", "era", "source"}.
+    """
     srv = SRV_TPL.format(rh=resource_hash)
-    rk = resource_key(resource_hash)
-    prefix = sha1u((rk + build_key).encode())
-    zbytes = http_get(f"{srv}/index/{prefix}/metadata.zip")
+    if prefix is not None:
+        p = prefix.strip("/")
+        prefix = "/" + p if p else ""
+        rk = ""
+    else:
+        rk = resource_key(resource_hash)
+        prefix = "/" + sha1u((rk + build_key).encode())
+    try:
+        zbytes = http_get(f"{srv}/index{prefix}/metadata.zip")
+    except urllib.error.HTTPError as e:
+        if e.code != 404:
+            raise
+        meta = json.loads(http_get(f"{srv}/index{prefix}/metadata.json").decode())
+        files = meta["files"] if isinstance(meta, dict) else meta   # 2022/2023 roots: bare list
+        return {"srv": srv, "prefix": prefix, "resource_key": rk,
+                "files": files, "era": "legacy-json", "source": "metadata.json"}
     pw = sha1u((rk + ZIP_PW_SALT).encode())
     zz = zipfile.ZipFile(io.BytesIO(zbytes))
     meta = json.loads(zz.read(zz.namelist()[0], pwd=pw.encode()))
-    return srv, "/" + prefix, rk, meta["files"]
+    return {"srv": srv, "prefix": prefix, "resource_key": rk,
+            "files": meta["files"], "era": "zip", "source": "metadata.zip"}
+
+
+def fetch_metadata(resource_hash: str, build_key: str = BUILDKEY_165):
+    """Return (srv, prefix, resource_key, files)."""
+    m = fetch_manifest(resource_hash, build_key)
+    return m["srv"], m["prefix"], m["resource_key"], m["files"]
 
 
 def bundle_pass(srv: str, prefix: str, files: list, build_key: str = BUILDKEY_165,
                 mk: bytes = MK_DEFAULT, salt: bytes = EPOCH_SALT):
     """Fetch + decrypt bundle_pass.zson -> (current, previous)."""
     bp = next(e for e in files if e["key"].endswith("/bundle_pass.zson"))
-    data = http_get((srv + "/" + bp["key"]).replace("/files", "/files" + prefix, 1))
+    data = http_get(quote_url((srv + "/" + bp["key"]).replace("/files", "/files" + prefix, 1)))
     pt = decrypt_v2(data, build_key, "bundle_pass", mk, salt)
     d = json.loads(pt)
     return d["current"], d.get("previous", "")
@@ -65,7 +103,7 @@ def bundle_pass(srv: str, prefix: str, files: list, build_key: str = BUILDKEY_16
 
 def download_entry(srv: str, prefix: str, entry: dict) -> bytes:
     url = (srv + "/" + entry["key"]).replace("/files", "/files" + prefix, 1)
-    return http_get(url)
+    return http_get(quote_url(url))
 
 
 def decrypt_resource(data: bytes, key: str, secrets: list,

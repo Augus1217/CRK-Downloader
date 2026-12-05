@@ -61,7 +61,26 @@ ck-downloader index --extract-dir Extracted
 
 # 搜尋
 ck-downloader search cookie0661 gacha --index-dir Extracted/index
+
+# 從 DevPlay CDN 全量下載＋解密（7.9+ 與 7.8 以前兩種清單格式都支援）
+ck-downloader download --resource-hash Ui8B1i7Wu3oJl2ro --out cdndownload
+
+# 只抓某類、或照清單檔（[{key,hash,size}]）抓
+ck-downloader download -rh Ui8B1i7Wu3oJl2ro --only server/ --limit 20
+ck-downloader download -rh P9Iv2I9iz3ATKzuw -bk 63ea3a57-0baf-407e-bfc3-8fc570d3f252 \
+  --list restore_list.json        # 7.8 以前：BuildKey 是 metadata 裡的明文 UUID
+
+# 先看規模不下載
+ck-downloader download -rh Ui8B1i7Wu3oJl2ro --dry
+
+# 歷史 root：BuildKey 已不可考，但 index prefix 可從封存的 CDN URL 取得
+# （例：Wayback 抓到的 2022-12 root kZpeAURXJxCmnheb、2023-11 root YNLIHxnoDe1ktRVi）
+ck-downloader download -rh kZpeAURXJxCmnheb \
+  --prefix 4934B0EB23D6CBF777950EF0B5A3160CF7DACBB3 --out hist2022
 ```
+
+`download` 的產物：`dec/`（解密後容器，可直接餵 `extract_dec`）、`manifest.json`（這次的清單）、
+`bundle_pass.json`、`report.json`（統計與失敗清單）；`raw/` 只在 `--keep-raw` 或解密失敗時保留。
 
 ### extract 參數
 
@@ -235,7 +254,9 @@ data = download_entry(srv, prefix, files[0])
 pt, kind = decrypt_resource(data, files[0]["key"], [current, previous, bk, ""])
 ```
 
-或用獨立腳本（全量下載＋解密，支援 `--list`／`--only` 過濾）：`scripts/cdn_pipeline.py`。
+或用 CLI／獨立腳本（全量下載＋解密，支援 `--list`／`--only` 過濾）：`ck-downloader download`、
+`scripts/cdn_pipeline.py`。CLI 版另外會自動處理 7.8 以前的 `metadata.json` 清單（含 2022/2023
+那種「裸陣列」格式），以及用 `--prefix` 直接吃已知的 index prefix（舊 root 的 BuildKey 不可考時）。
 
 ### 鏈條摘要（全部實測 200）
 

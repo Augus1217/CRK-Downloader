@@ -132,7 +132,7 @@ def sniff(pt):
     if pt[:8] == b'UnityFS\x00' or pt[:7] == b'UnityFS': return 'unityfs'
     if pt[:4] == b'PK\x03\x04': return 'zip'
     if pt[:4] in (b'RIFF', b'FSB5', b'OggS'): return pt[:4].decode().lower()
-    if pt[:2] in (b'{"', b'[{', b'{\n', b'[\n'):
+    if pt.lstrip()[:1] in (b'{', b'['):          # any valid JSON, incl. empty [] / {}
         try:
             json.loads(pt); return 'json'
         except Exception: return None
