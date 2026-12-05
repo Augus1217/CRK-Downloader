@@ -229,6 +229,32 @@ secrets：`IPATOOL_ACCOUNT`、`IPATOOL_KBSYNC`、`IPATOOL_COOKIES`（都是檔�
 兩個 workflow 亦已移除，需要時從 git 歷史或自行重建。）
 
 
+## 找回更早的 CDN root（Wayback）
+
+DevPlay 的 metadata oracle 只保留 7.x 以後的 `resource_hash`；更早的 root 其實還活在
+CDN 上，但入口只能從「URL 被記錄過的地方」回收。Wayback 的 CDX 索引就是這種紀錄：
+
+```shell
+python3 scripts/find_roots.py --verify --known-dir <歷史庫的 p3 目錄>
+```
+
+它會掃 `static.devscdn.com/ck/resource*` 的所有擷取、依 root 去重、抽出 40-hex prefix、
+比對已知 root，並用 `resourceKey.json` 驗證存活、順便讀清單筆數。
+
+已回收並實測可下載（2026-12）：
+
+| root | 快照 | 版本線 | 清單 |
+|---|---|---|---|
+| `kZpeAURXJxCmnheb` | 2022-12-22 | 3.11.x | 6,903 檔／9.96 GiB |
+| `YNLIHxnoDe1ktRVi` | 2023-11-23 | 4.14.x | 5,616 檔／10.94 GiB |
+
+```shell
+ck-downloader download -rh kZpeAURXJxCmnheb \
+  --prefix 4934B0EB23D6CBF777950EF0B5A3160CF7DACBB3 --out hist2022
+```
+
+prefix 就在 CDX 的 URL 裡（`/index/<prefix>/` 或 `/files/<prefix>/`）。
+
 ## CDN 下載（Phase 3，2026-11-22 全鏈打通 ✅）
 
 不需要 DevPlay 登入、不需要模擬器——資源金鑰由 CDN 自己發布：
