@@ -58,6 +58,9 @@ def build_parser() -> argparse.ArgumentParser:
                     help="per-version BuildKey (default: the 1.6.5 / 7.11 value)")
     pd.add_argument("--prefix", default=None,
                     help="pre-computed index prefix (40 hex) for historical roots whose BuildKey is unknown")
+    pd.add_argument("--cdn-host", default=None,
+                    help="CDN hostname (default static.devscdn.com); pre-launch roots may live only on "
+                         "static-stg.devscdn.com")
     pd.add_argument("--out", "-o", default="cdndownload", help="output dir (dec/ + manifest.json + report.json)")
     pd.add_argument("--only", default=None, help="only entries whose key contains this substring")
     pd.add_argument("--list", "-l", default=None,
@@ -158,6 +161,7 @@ def main(argv: list[str] | None = None) -> int:
             limit=args.limit,
             dry=args.dry,
             keep_raw=args.keep_raw,
+            cdn_host=args.cdn_host,
         )
         print("\n==== DOWNLOAD RESULT ====")
         for k in ("era", "entries_total", "entries_selected", "planned_bytes", "ok", "failed",

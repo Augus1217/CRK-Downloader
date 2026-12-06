@@ -199,6 +199,7 @@ def run_download(
     limit: int | None = None,
     dry: bool = False,
     keep_raw: bool = False,
+    cdn_host: str | None = None,
 ) -> dict:
     build_key = build_key or cdn.BUILDKEY_165
     mk = MK_DEFAULT if mk is None else mk
@@ -206,7 +207,7 @@ def run_download(
     out = Path(out_dir)
     t0 = time.time()
 
-    man = cdn.fetch_manifest(resource_hash, build_key, prefix=prefix)
+    man = cdn.fetch_manifest(resource_hash, build_key, prefix=prefix, host=cdn_host)
     srv, prefix, rk, files_all, era = (
         man["srv"],
         man["prefix"],

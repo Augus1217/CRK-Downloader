@@ -68,7 +68,7 @@ def install_fake_cdn(monkeypatch, files: list, payloads: dict, era: str = "zip")
     monkeypatch.setattr(
         cdn,
         "fetch_manifest",
-        lambda rh, bk, prefix=None: {
+        lambda rh, bk, prefix=None, host=None: {
             "srv": "https://cdn.example/resource/RH",
             "prefix": "/PREFIX",
             "resource_key": "RK",
@@ -451,3 +451,35 @@ def test_fetch_manifest_2021_fallback_only_on_404(monkeypatch):
     with pytest.raises(urllib.error.HTTPError) as ei:
         cdn.fetch_manifest("RH", "BK")
     assert ei.value.code == 503
+
+
+# ---------------------------------------------------------------- CDN host override (staging-only roots)
+# Pre-launch roots found in the QA registry may exist only on static-stg.devscdn.com;
+# 0.2.1 / 0.2.2 / 1.0.2 return 404 on the production host (2026-12-06).
+def test_fetch_manifest_honours_cdn_host(monkeypatch):
+    calls = []
+
+    def fake_get(url, timeout=60):
+        calls.append(url)
+        if url.endswith("/index/resourceKey.json"):
+            return b'"RK"'
+        raise urllib.error.HTTPError(url, 404, "Not Found", None, None)
+
+    monkeypatch.setattr(cdn, "http_get", fake_get)
+    with pytest.raises(urllib.error.HTTPError):
+        cdn.fetch_manifest("RH", "BK", host="static-stg.devscdn.com")
+    assert calls and all(u.startswith("https://static-stg.devscdn.com/ck/resource/RH") for u in calls)
+
+
+def test_run_download_passes_the_cdn_host(tmp_path, monkeypatch):
+    seen = {}
+
+    def fake_manifest(rh, bk, prefix=None, host=None):
+        seen["host"] = host
+        return {"srv": f"https://{host}/ck/resource/{rh}", "prefix": "", "resource_key": "RK",
+                "files": [entry(PLAIN_KEY, PLAIN)], "era": "2021", "source": "metadata.json"}
+
+    monkeypatch.setattr(cdn, "fetch_manifest", fake_manifest)
+    monkeypatch.setattr(cdn, "download_entry", lambda srv, prefix, e: PLAIN)
+    dl.run_download("RH", tmp_path, cdn_host="static-stg.devscdn.com")
+    assert seen["host"] == "static-stg.devscdn.com"

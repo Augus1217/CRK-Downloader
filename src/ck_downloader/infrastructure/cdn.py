@@ -23,9 +23,15 @@ import zipfile
 
 from .crypto import ZIP_PASSWORD, MK_DEFAULT, EPOCH_SALT, decrypt_v2, decrypt_legacy, sniff_container, gpart_of
 
-SRV_TPL = "https://static.devscdn.com/ck/resource/{rh}"
+SRV_TPL = "https://{host}/ck/resource/{rh}"
+CDN_HOST = "static.devscdn.com"
 ZIP_PW_SALT = "1u05t4Obdu+YxKapFTxDZA=="
 BUILDKEY_165 = "bda24e6c-a05c-4687-b82e-39d886b5d3fa"   # 1.6.5 / 7.11 family (per-VERSION)
+
+
+def srv_for(resource_hash: str, host: str | None = None) -> str:
+    """CDN base URL. Some pre-launch roots exist only on static-stg.devscdn.com."""
+    return SRV_TPL.format(host=host or CDN_HOST, rh=resource_hash)
 
 
 def http_get(url: str, timeout: int = 60) -> bytes:
@@ -43,9 +49,9 @@ def sha1u(b: bytes) -> str:
     return hashlib.sha1(b).hexdigest().upper()
 
 
-def resource_key(resource_hash: str) -> str:
+def resource_key(resource_hash: str, host: str | None = None) -> str:
     """ResourceKey; 2021 roots keep it one level down, at {srv}/index/resourceKey.json."""
-    srv = SRV_TPL.format(rh=resource_hash)
+    srv = srv_for(resource_hash, host)
     try:
         return json.loads(http_get(f"{srv}/resourceKey.json").decode())
     except urllib.error.HTTPError as e:
@@ -55,7 +61,7 @@ def resource_key(resource_hash: str) -> str:
 
 
 def fetch_manifest(resource_hash: str, build_key: str | None = BUILDKEY_165,
-                   prefix: str | None = None) -> dict:
+                   prefix: str | None = None, host: str | None = None) -> dict:
     """Fetch a version's file list, for all CDN eras.
 
     7.9+  : index/{prefix}/metadata.zip  (ZipCrypto, password = SHA1upper(RK+salt))
@@ -68,16 +74,19 @@ def fetch_manifest(resource_hash: str, build_key: str | None = BUILDKEY_165,
     A 2021 root (token-less layout) is recognised by its index/metadata.json and
     comes back with prefix "" and era "2021".
 
+    host: CDN hostname override (default static.devscdn.com). Pre-launch roots
+    found in the QA registry may exist only on static-stg.devscdn.com.
+
     Returns {"srv", "prefix", "resource_key", "files", "era", "source"}.
     """
-    srv = SRV_TPL.format(rh=resource_hash)
+    srv = srv_for(resource_hash, host)
     build_key = build_key or BUILDKEY_165
     if prefix is not None:
         p = prefix.strip("/")
         prefix = "/" + p if p else ""
         rk = ""
     else:
-        rk = resource_key(resource_hash)
+        rk = resource_key(resource_hash, host)
         prefix = "/" + sha1u((rk + build_key).encode())
     try:
         zbytes = http_get(f"{srv}/index{prefix}/metadata.zip")
@@ -103,9 +112,9 @@ def fetch_manifest(resource_hash: str, build_key: str | None = BUILDKEY_165,
             "files": meta["files"], "era": "zip", "source": "metadata.zip"}
 
 
-def fetch_metadata(resource_hash: str, build_key: str = BUILDKEY_165):
+def fetch_metadata(resource_hash: str, build_key: str = BUILDKEY_165, host: str | None = None):
     """Return (srv, prefix, resource_key, files)."""
-    m = fetch_manifest(resource_hash, build_key)
+    m = fetch_manifest(resource_hash, build_key, host=host)
     return m["srv"], m["prefix"], m["resource_key"], m["files"]
 
 

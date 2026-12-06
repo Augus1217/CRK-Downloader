@@ -60,6 +60,10 @@ ck-downloader download -rh kZpeAURXJxCmnheb \
 # 2021 roots are token-less and unencrypted — no flags needed
 ck-downloader download -rh b8K2pap1iKrlRREb --out hist2021
 
+# 2020 pre-launch roots can exist only on the staging CDN
+ck-downloader download -rh vBoLX7sIzH5kCeVa \
+  --cdn-host static-stg.devscdn.com --out hist2020
+
 # Unreleased 7.x builds are still registered (first 7.7 patch, never shipped;
 # see scripts/qa_registry.py --host account.prod.devsisters.cloud)
 ck-downloader download -rh bKHP6laDxZqEFJCL \
@@ -78,6 +82,8 @@ ck-downloader search cookie0661 gacha
   ones: 2021 (1.1.31), 2022 (3.11.x, Wayback) and 2023 (4.14.x, Wayback).
 - From 7.9 on, every build carries its own `version_compatibility_key`; builds
   that never shipped (7.9.201, 7.11.001) cannot be opened without their binary.
+- Some 2020 pre-launch roots exist only on `static-stg.devscdn.com` (404 on the
+  production host); pass `--cdn-host static-stg.devscdn.com` for those.
 
 ---
 
@@ -135,6 +141,10 @@ ck-downloader download -rh kZpeAURXJxCmnheb \
 # 2021 的 root 沒有 token、沒有加密——不用任何參數
 ck-downloader download -rh b8K2pap1iKrlRREb --out hist2021
 
+# 2020 封測的 root 可能只存在於 staging CDN
+ck-downloader download -rh vBoLX7sIzH5kCeVa \
+  --cdn-host static-stg.devscdn.com --out hist2020
+
 # 未公開的 7.x build 也還登記著（7.7 的第一個 patch，從未上架；
 # 見 scripts/qa_registry.py --host account.prod.devsisters.cloud）
 ck-downloader download -rh bKHP6laDxZqEFJCL \
@@ -152,3 +162,5 @@ ck-downloader search cookie0661 gacha
   2021（1.1.31）、2022（3.11.x，Wayback）、2023（4.14.x，Wayback）。
 - 7.9 起每個 build 有自己的 `version_compatibility_key`；從未上架的 build
   （7.9.201、7.11.001）沒有它的二進位檔就打不開。
+- 部分 2020 封測 root 只存在於 `static-stg.devscdn.com`（正式主機回 404）；
+  抓這些要加 `--cdn-host static-stg.devscdn.com`。
