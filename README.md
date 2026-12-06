@@ -57,6 +57,14 @@ ck-downloader download -rh P9Iv2I9iz3ATKzuw \
 ck-downloader download -rh kZpeAURXJxCmnheb \
   --prefix 4934B0EB23D6CBF777950EF0B5A3160CF7DACBB3 --out hist2022
 
+# 2021 roots are token-less and unencrypted — no flags needed
+ck-downloader download -rh b8K2pap1iKrlRREb --out hist2021
+
+# Unreleased 7.x builds are still registered (first 7.7 patch, never shipped;
+# see scripts/qa_registry.py --host account.prod.devsisters.cloud)
+ck-downloader download -rh bKHP6laDxZqEFJCL \
+  -bk 6cabaee3-0d62-458c-84f6-4f35a41330c3 --out unreleased77
+
 # Build an index and search it
 ck-downloader index --extract-dir Extracted
 ck-downloader search cookie0661 gacha
@@ -66,8 +74,10 @@ ck-downloader search cookie0661 gacha
 
 - The `fsb5` audio package is optional (`pip install fsb5` to enable voice
   extraction).
-- CDN roots older than 7.x must be recovered from archived URLs; only the
-  2022 (3.11.x) and 2023 (4.14.x) lines have been found so far.
+- CDN roots older than 7.x are no longer handed out by the production API; known
+  ones: 2021 (1.1.31), 2022 (3.11.x, Wayback) and 2023 (4.14.x, Wayback).
+- From 7.9 on, every build carries its own `version_compatibility_key`; builds
+  that never shipped (7.9.201, 7.11.001) cannot be opened without their binary.
 
 ---
 
@@ -122,6 +132,14 @@ ck-downloader download -rh P9Iv2I9iz3ATKzuw \
 ck-downloader download -rh kZpeAURXJxCmnheb \
   --prefix 4934B0EB23D6CBF777950EF0B5A3160CF7DACBB3 --out hist2022
 
+# 2021 的 root 沒有 token、沒有加密——不用任何參數
+ck-downloader download -rh b8K2pap1iKrlRREb --out hist2021
+
+# 未公開的 7.x build 也還登記著（7.7 的第一個 patch，從未上架；
+# 見 scripts/qa_registry.py --host account.prod.devsisters.cloud）
+ck-downloader download -rh bKHP6laDxZqEFJCL \
+  -bk 6cabaee3-0d62-458c-84f6-4f35a41330c3 --out unreleased77
+
 # 建索引與搜尋
 ck-downloader index --extract-dir Extracted
 ck-downloader search cookie0661 gacha
@@ -130,5 +148,7 @@ ck-downloader search cookie0661 gacha
 ### 已知限制
 
 - `fsb5` 音訊套件為選用（`pip install fsb5` 可啟用語音提取）。
-- 7.x 以前的 CDN root 只能從封存 URL 回收；目前僅找到 2022（3.11.x）與
-  2023（4.14.x）兩條版本線。
+- 7.x 以前的 CDN root 已不再由正式環境 API 發放；目前已知的：
+  2021（1.1.31）、2022（3.11.x，Wayback）、2023（4.14.x，Wayback）。
+- 7.9 起每個 build 有自己的 `version_compatibility_key`；從未上架的 build
+  （7.9.201、7.11.001）沒有它的二進位檔就打不開。

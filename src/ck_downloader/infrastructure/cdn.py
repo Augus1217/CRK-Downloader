@@ -44,24 +44,34 @@ def sha1u(b: bytes) -> str:
 
 
 def resource_key(resource_hash: str) -> str:
+    """ResourceKey; 2021 roots keep it one level down, at {srv}/index/resourceKey.json."""
     srv = SRV_TPL.format(rh=resource_hash)
-    return json.loads(http_get(f"{srv}/resourceKey.json").decode())
+    try:
+        return json.loads(http_get(f"{srv}/resourceKey.json").decode())
+    except urllib.error.HTTPError as e:
+        if e.code != 404:
+            raise
+        return json.loads(http_get(f"{srv}/index/resourceKey.json").decode())
 
 
 def fetch_manifest(resource_hash: str, build_key: str | None = BUILDKEY_165,
                    prefix: str | None = None) -> dict:
-    """Fetch a version's file list, for both CDN eras.
+    """Fetch a version's file list, for all CDN eras.
 
     7.9+  : index/{prefix}/metadata.zip  (ZipCrypto, password = SHA1upper(RK+salt))
     <=7.8 : index/{prefix}/metadata.json (plaintext; BuildKey is a literal UUID)
+    2021  : index/metadata.json          (plaintext; no BuildKey, no file token, era "2021")
 
     prefix: pre-computed index/files prefix (40 hex chars, with or without a
     leading slash). Pass it for historical roots whose BuildKey is unknown --
     e.g. recovered from an archived CDN URL. resourceKey.json is then not needed.
+    A 2021 root (token-less layout) is recognised by its index/metadata.json and
+    comes back with prefix "" and era "2021".
 
     Returns {"srv", "prefix", "resource_key", "files", "era", "source"}.
     """
     srv = SRV_TPL.format(rh=resource_hash)
+    build_key = build_key or BUILDKEY_165
     if prefix is not None:
         p = prefix.strip("/")
         prefix = "/" + p if p else ""
@@ -74,10 +84,18 @@ def fetch_manifest(resource_hash: str, build_key: str | None = BUILDKEY_165,
     except urllib.error.HTTPError as e:
         if e.code != 404:
             raise
-        meta = json.loads(http_get(f"{srv}/index{prefix}/metadata.json").decode())
-        files = meta["files"] if isinstance(meta, dict) else meta   # 2022/2023 roots: bare list
-        return {"srv": srv, "prefix": prefix, "resource_key": rk,
-                "files": files, "era": "legacy-json", "source": "metadata.json"}
+        try:
+            raw = http_get(f"{srv}/index{prefix}/metadata.json")
+        except urllib.error.HTTPError as e2:
+            # 2021 roots: no BuildKey and no token -- the list sits right under index/.
+            if e2.code != 404:
+                raise
+            raw = http_get(f"{srv}/index/metadata.json")
+            prefix = ""
+        meta = json.loads(raw.decode())
+        files = meta["files"] if isinstance(meta, dict) else meta   # 2021–2023 roots: bare list
+        return {"srv": srv, "prefix": prefix, "resource_key": rk, "files": files,
+                "era": "2021" if not prefix else "legacy-json", "source": "metadata.json"}
     pw = sha1u((rk + ZIP_PW_SALT).encode())
     zz = zipfile.ZipFile(io.BytesIO(zbytes))
     meta = json.loads(zz.read(zz.namelist()[0], pwd=pw.encode()))

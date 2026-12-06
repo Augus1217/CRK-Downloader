@@ -9,6 +9,8 @@ import urllib.error
 import zipfile
 from pathlib import Path
 
+import pytest
+
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 
 from ck_downloader.application import download as dl  # noqa: E402
@@ -277,6 +279,45 @@ def test_decrypt_entry_accepts_plaintext_text():
     assert (pt, kind, scheme) == (data, "text", "plaintext")
 
 
+def test_legacy_tries_the_stem_too_for_older_roots():
+    """2022–2023 roots key Legacy by the stem (vox_x.bank -> "vox_x"); 7.9 keys by the
+    full basename. Real failing entry: common/fmod/vox_ja_cookie0027.bank of 4.14.x."""
+    key = "files/direct-upload/common/fmod/vox_ja_cookie0027.bank"
+    stem_cipher = encrypt_legacy(LEGACY_PLAIN, "vox_ja_cookie0027")      # keyed WITHOUT extension
+    assert dl.decrypt_entry(stem_cipher, key, [], MK_DEFAULT, EPOCH_SALT) == (LEGACY_PLAIN, "riff", "legacy")
+    base_cipher = encrypt_legacy(LEGACY_PLAIN, LEGACY_KEY)               # keyed WITH extension (7.9)
+    assert dl.decrypt_entry(base_cipher, LEGACY_KEY, [], MK_DEFAULT, EPOCH_SALT) == (LEGACY_PLAIN, "riff", "legacy")
+
+
+def test_looks_text_counts_characters_not_bytes():
+    """A UTF-8 CSV of Korean strings is text: 3 bytes per character sank the old byte ratio.
+    (files/ck-id-map/PatchDataIdMap.csv of the 2021 root was the one unclassified file.)"""
+    row = "쿠키런킹덤,1723650914\r\nStructure>Deco>Chair,1480665053\r\n"
+    body = (row * 400).encode("utf-8")          # > 8192 B: the sample window can cut a character
+    assert dl._looks_text(body)
+    assert dl.decrypt_entry(body, "files/ck-id-map/PatchDataIdMap.csv", [], MK_DEFAULT, EPOCH_SALT,
+                            encrypted=False) == (body, "text", "plaintext")
+
+
+def test_looks_text_still_rejects_binary():
+    assert not dl._looks_text(hashlib.sha512(b"cipher").digest() * 200)
+    assert not dl._looks_text(b"\x00\x01\x02\x03")
+    assert not dl._looks_text(b"UnityFS\x00\x00\x00\x08")
+    assert not dl._looks_text(b"")
+
+
+def test_tiny_ciphertext_is_decrypted_before_being_called_text():
+    """Two encrypted bytes are printable ASCII surprisingly often; decryption gets first say."""
+    key = "files/direct-upload/server/Empty.json"
+    secret = next(f"s{i}" for i in range(10000)
+                  if all(32 <= c < 127 for c in encrypt_v2(b"[]", f"s{i}", key)))
+    cipher = encrypt_v2(b"[]", secret, key)
+    assert dl._looks_text(cipher)                               # the ambiguity is real
+    assert dl.decrypt_entry(cipher, key, [secret], MK_DEFAULT, EPOCH_SALT) == (b"[]", "json", "v2")
+    # nothing decrypts it and it still reads as text: stays text (tiny plaintext is not lost)
+    assert dl.decrypt_entry(cipher, key, [], MK_DEFAULT, EPOCH_SALT) == (cipher, "text", "plaintext")
+
+
 def test_run_download_saves_plaintext_text_with_extension(tmp_path, monkeypatch):
     key = "files/direct-upload/android/item_frame.manifest"
     payload = b"ManifestFileVersion: 0\nCRC: 1\n"
@@ -306,3 +347,107 @@ def test_fetch_manifest_with_prefix_skips_resource_key(monkeypatch):
     assert man["prefix"] == "/4934B0EB23D6CBF777950EF0B5A3160CF7DACBB3"
     assert man["era"] == "legacy-json"
     assert not any("resourceKey.json" in c for c in calls)
+
+
+# ---------------------------------------------------------------- 2021 roots: token-less, not encrypted
+# Real bytes of files/protobuf-binaries/LoadingTypes from the 1.1.31 root.
+PB_KEY = "files/protobuf-binaries/LoadingTypes"
+PB = b"\n\x1f\n\tBattleTip\x12\x12loading_default_14" + b"\x10\x01"
+
+
+def test_is_protobuf_is_a_strict_walk():
+    assert dl._is_protobuf(PB)
+    assert dl._is_protobuf(b"\x0a\x02\x10\x01")
+    assert not dl._is_protobuf(PB + b"\x00")               # trailing garbage
+    assert not dl._is_protobuf(b"\x0a\x7f\x10\x01")        # length runs past the buffer
+    assert not dl._is_protobuf(b"")
+    assert not dl._is_protobuf(b'{"a": 1}')                # '{' would be a wire type 3 group
+    assert not dl._is_protobuf(hashlib.sha512(b"cipher").digest())   # ciphertext-like
+
+
+def test_decrypt_entry_accepts_plaintext_protobuf():
+    """2021 roots store protobuf-binaries unencrypted; there is no magic number."""
+    assert dl.decrypt_entry(PB, PB_KEY, [], MK_DEFAULT, EPOCH_SALT, encrypted=False) == (
+        PB, "protobuf", "plaintext")
+
+
+# Real bytes of files/protobuf-binaries/InitialProfiles (1.1.31 root): field 1 = varint.
+TINY_PB_KEY = "files/protobuf-binaries/InitialProfiles"
+TINY_PB = bytes.fromhex("0a06088ffabe8605")
+
+
+def test_2021_root_never_runs_legacy_on_plaintext_protobuf():
+    """Regression: the Legacy XOR of this 8-byte protobuf parses as protobuf as well,
+    so guess-then-decrypt silently produced garbage. The era decides that nothing is
+    encrypted; in encrypted eras the behaviour is unchanged (no protobuf there)."""
+    assert dl.decrypt_entry(TINY_PB, TINY_PB_KEY, [], MK_DEFAULT, EPOCH_SALT) == (None, None, None)
+    assert dl.decrypt_entry(TINY_PB, TINY_PB_KEY, [], MK_DEFAULT, EPOCH_SALT, encrypted=False) == (
+        TINY_PB, "protobuf", "plaintext")
+
+
+def test_encrypted_eras_are_untouched_by_protobuf_support():
+    cipher = encrypt_legacy(LEGACY_PLAIN, LEGACY_KEY)
+    assert dl.decrypt_entry(cipher, LEGACY_KEY, [], MK_DEFAULT, EPOCH_SALT) == (LEGACY_PLAIN, "riff", "legacy")
+    assert dl.decrypt_entry(cipher, LEGACY_KEY, ["wrong"], MK_DEFAULT, EPOCH_SALT) == (
+        LEGACY_PLAIN, "riff", "legacy")
+
+
+def test_run_download_2021_era_saves_protobuf_verbatim_and_skips_decryption(tmp_path, monkeypatch):
+    empty_key = "files/protobuf-binaries/ChampionsLeagues"       # a real zero-byte entry
+
+    def boom(*a, **k):
+        raise AssertionError("a 2021 root holds no encrypted entry; Legacy must not run")
+
+    monkeypatch.setattr(dl, "decrypt_legacy", boom)
+    install_fake_cdn(monkeypatch, [entry(PB_KEY, PB), entry(TINY_PB_KEY, TINY_PB), entry(empty_key, b"")],
+                     {PB_KEY: PB, TINY_PB_KEY: TINY_PB, empty_key: b""}, era="2021")
+
+    report = dl.run_download("RH", tmp_path, build_key="BK")
+
+    assert (report["era"], report["ok"], report["failed"], report["protobuf"]) == ("2021", 3, 0, 2)
+    assert (report["plaintext"], report["v2"], report["legacy"]) == (3, 0, 0)
+    assert (tmp_path / "dec" / "protobuf" / "LoadingTypes.bin").read_bytes() == PB
+    assert (tmp_path / "dec" / "protobuf" / "InitialProfiles.bin").read_bytes() == TINY_PB
+    assert (tmp_path / "dec" / "ChampionsLeagues").read_bytes() == b""
+
+
+def test_fetch_manifest_2021_tokenless_root(monkeypatch):
+    """2021 layout: resourceKey and the list sit under index/; no BuildKey, no file token."""
+    files = [{"name": "LoadingTypes", "key": PB_KEY, "hash": "D" * 40, "size": len(PB)}]
+
+    def fake_get(url, timeout=60):
+        if url.endswith("/index/resourceKey.json"):
+            return b'"RK21"'
+        if url.endswith("/index/metadata.json"):
+            return json.dumps(files).encode()
+        raise urllib.error.HTTPError(url, 404, "Not Found", None, None)
+
+    monkeypatch.setattr(cdn, "http_get", fake_get)
+    assert cdn.resource_key("RH") == "RK21"
+
+    man = cdn.fetch_manifest("RH", "BK")      # no --prefix: both 7.x shapes 404, then the 2021 one
+
+    assert (man["era"], man["source"]) == ("2021", "metadata.json")
+    assert (man["prefix"], man["resource_key"], man["files"]) == ("", "RK21", files)
+
+    explicit = cdn.fetch_manifest("RH", None, prefix="")         # `--prefix ""` is the same root
+    assert (explicit["era"], explicit["prefix"]) == ("2021", "")
+    assert cdn.fetch_manifest("RH", None)["era"] == "2021"        # build_key=None falls back, no crash
+
+
+def test_fetch_manifest_2021_fallback_only_on_404(monkeypatch):
+    """A broken server must surface its error, not be mistaken for a 2021 root."""
+
+    def fake_get(url, timeout=60):
+        if url.endswith("/resourceKey.json"):
+            return b'"RK"'
+        if url.endswith("/metadata.zip"):
+            raise urllib.error.HTTPError(url, 404, "Not Found", None, None)
+        if url.endswith("/metadata.json"):
+            raise urllib.error.HTTPError(url, 503, "Boom", None, None)
+        raise AssertionError(url)
+
+    monkeypatch.setattr(cdn, "http_get", fake_get)
+    with pytest.raises(urllib.error.HTTPError) as ei:
+        cdn.fetch_manifest("RH", "BK")
+    assert ei.value.code == 503

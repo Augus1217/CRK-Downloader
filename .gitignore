@@ -4,3 +4,4 @@ CKMirror/
 __pycache__/
 *.pyc
 roots_scan.json
+qa_registry.json
