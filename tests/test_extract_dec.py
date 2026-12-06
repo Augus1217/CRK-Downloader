@@ -179,6 +179,7 @@ def test_layout_bundle_does_not_touch_type_tree(tmp_path):
 
 def test_rebuild_fsb5_tolerant_exists():
     """Tolerant Vorbis fallback must be importable (no native crash)."""
+    pytest.importorskip("fsb5")  # optional dependency; the fallback needs it
     from ck_downloader.application.extract_dec import rebuild_fsb5_tolerant
     assert callable(rebuild_fsb5_tolerant)
     # non-Vorbis sample should raise cleanly, not crash
