@@ -242,3 +242,67 @@ def test_null_texture_sprite_is_not_an_error():
     finally:
         if orig is None: del sys.modules['UnityPy']
         else: sys.modules['UnityPy'] = orig
+
+
+def test_extract_dec_handles_nested_subdirs_and_protobuf(tmp_path):
+    dec = tmp_path / "dec"
+    (dec / "protobuf").mkdir(parents=True)
+    (dec / "protobuf" / "TestMsg.bin").write_bytes(b"\x0a\x02\x10\x01")
+    (dec / "strings").mkdir(parents=True)
+    (dec / "strings" / "cfg.json").write_text('{"ok":true}', encoding="utf-8")
+    out = tmp_path / "out"
+    res = extract_dec.extract_dec_dir(dec, out, jobs=1, layout="type")
+    assert res.get("hard_fail", 0) == 0
+    assert res["protobuf"] == 1
+    assert res["json"] == 1
+    assert (out / "protobuf" / "TestMsg.bin").exists()
+    assert (out / "json" / "strings__cfg.json.json").exists()
+
+
+def test_extract_bank_without_fsb5_falls_back_gracefully(tmp_path, monkeypatch):
+    dec = tmp_path / "dec"
+    dec.mkdir()
+    # RIFF header + FSB5 marker
+    (dec / "voice.bundle").write_bytes(b"RIFF\x20\x00\x00\x00FEV FSB5" + b"\x00" * 32)
+    import builtins
+    real_import = builtins.__import__
+
+    def fake_import(name, *a, **kw):
+        if name == "fsb5":
+            raise ImportError("no fsb5")
+        return real_import(name, *a, **kw)
+
+    monkeypatch.setattr(builtins, "__import__", fake_import)
+    out = tmp_path / "out"
+    res = extract_dec.extract_dec_dir(dec, out, jobs=1)
+    assert res.get("hard_fail", 0) == 0
+    assert res["bank_no_fsb5"] == 1
+    assert (out / "fmod" / "voice" / "voice.bank").exists()
+
+
+def test_spine_atlas_export_merges_new_and_legacy_formats(tmp_path):
+    from ck_downloader.application.spine import export_spine_atlases
+
+    # New extract-dec format (.skel + .atlas)
+    d1 = tmp_path / "new"
+    d1.mkdir()
+    (d1 / "cookie0001.skel").write_bytes(b"skel")
+    (d1 / "cookie0001.atlas").write_text("\ncookie0001.png\nsize: 16,16\n")
+    (d1 / "cookie0001s01.atlas").write_text("\ncookie0001s01.png\nsize: 16,16\n")
+    (d1 / "cookie0001.png").write_bytes(b"png")
+
+    # Legacy format (.skel.bin + .atlas.bin)
+    d2 = tmp_path / "old"
+    d2.mkdir()
+    (d2 / "cookie0002.skel.bin").write_bytes(b"skel")
+    (d2 / "cookie0002.atlas.bin").write_text("cookie0002.png\nsize: 16,16\n")
+    (d2 / "cookie0002.png").write_bytes(b"png")
+
+    res = export_spine_atlases([tmp_path], recursive=True)
+    assert res["ok"] == 2
+    assert res["missing_pages"] == 1  # cookie0001s01.png intentionally absent
+    merged = (d1 / "cookie0001.atlas").read_text()
+    assert "cookie0001.png" in merged and "cookie0001s01.png" in merged
+    assert not merged.startswith("\n")
+    assert (d2 / "cookie0002.atlas").exists()
+

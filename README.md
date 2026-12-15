@@ -8,17 +8,20 @@
 
 ## English
 
-Download, decrypt, and extract game assets from **CookieRun: Kingdom** —
-XAPK/IPA packages and the DevPlay CDN, both current and historical versions.
+Download, decrypt, extract, and index assets from **CookieRun: Kingdom** —
+supporting `.xapk`, `.apkm`, `.apk`, `.ipa`, device caches, and the DevPlay CDN
+(current releases and recovered historical versions).
 
 Architecture inspired by
 [Blue-Archive-Asset-Downloader](https://github.com/ZM-Kimu/Blue-Archive-Asset-Downloader).
 
-| Phase | Status |
+| Capability | Status |
 |---|---|
-| extract (XAPK/IPA → decrypt → assets) | ✅ |
-| index / search | ✅ |
-| CDN download (current & historical versions) | ✅ |
+| Package extract (`.xapk` / `.apkm` / `.apk` / `.ipa`) | ✅ |
+| Concurrent & resumable CDN download (`2021`, `legacy-json`, `zip`) | ✅ |
+| Unified asset extractor (`PNG`, `OGG`, `MP4`, `OBJ`, `Spine`, `MonoBehaviour`, `.zeml` v1/v2) | ✅ |
+| Package introspection (`BuildKey` + `VersionCompatibilityKey` + `/v4/metadata` oracle) | ✅ |
+| Index / search (`cookieNNNN` ↔ character names, bundles, localization) | ✅ |
 
 ### Why open source
 
@@ -34,56 +37,59 @@ what you love.
 ### Install
 
 ```shell
-pip install -e .        # Python 3.10+
+pip install -e .             # Python 3.10+
+pip install -e ".[audio]"    # optional: enable FSB5 -> .ogg voice extraction
 ```
 
-### Usage
+### Quickstart
 
 ```shell
-# Extract everything from an XAPK
-ck-downloader extract --xapk CookieRun_7.9.102_APKPure.xapk
+# List built-in public & historical versions (2020 - 7.11.202)
+ck-downloader versions
 
-# Download + decrypt the full CDN content of any version
-ck-downloader download -rh Ui8B1i7Wu3oJl2ro --out cdndownload
+# Download + decrypt + extract a version in one pass (resumable, concurrent)
+ck-downloader download --version latest --out cdndownload --extract
 
-# Estimate the size first
-ck-downloader download -rh Ui8B1i7Wu3oJl2ro --dry
+# Or resolve directly from any newer .xapk / .apkm / .apk (extracts BuildKey + compat key)
+ck-downloader download --from-apk CookieRun.apkm --out cdndownload --extract --layout bundle
 
-# Older versions: 7.8 and below use a plaintext manifest + BuildKey
-ck-downloader download -rh P9Iv2I9iz3ATKzuw \
-  -bk 63ea3a57-0baf-407e-bfc3-8fc570d3f252 --out cdn70
+# Estimate size first / run headless for scripts
+ck-downloader download --version 2021 --dry --json
 
-# Pre-7.x versions: recovered via Wayback Machine (see scripts/find_roots.py)
-ck-downloader download -rh kZpeAURXJxCmnheb \
-  --prefix 4934B0EB23D6CBF777950EF0B5A3160CF7DACBB3 --out hist2022
+# Extract only from an existing package or a downloaded dec/ directory
+ck-downloader extract --xapk CookieRun.xapk --out Extracted --layout bundle --export-spine
+ck-downloader extract-dec cdndownload/dec Extracted --layout type --export-spine
 
-# 2021 roots are token-less and unencrypted — no flags needed
-ck-downloader download -rh b8K2pap1iKrlRREb --out hist2021
-
-# 2020 pre-launch roots can exist only on the staging CDN
-ck-downloader download -rh vBoLX7sIzH5kCeVa \
-  --cdn-host static-stg.devscdn.com --out hist2020
-
-# Unreleased 7.x builds are still registered (first 7.7 patch, never shipped;
-# see scripts/qa_registry.py --host account.prod.devsisters.cloud)
-ck-downloader download -rh bKHP6laDxZqEFJCL \
-  -bk 6cabaee3-0d62-458c-84f6-4f35a41330c3 --out unreleased77
-
-# Build an index and search it
-ck-downloader index --extract-dir Extracted
-ck-downloader search cookie0661 gacha
+# Index & search (works on both Extracted/ and CDN cdndownload/ directories)
+ck-downloader index --extract-dir cdndownload
+ck-downloader search "GingerBrave" --json
 ```
+
+### CLI Commands
+
+Every command supports `--json` for machine-readable output (logs move to `stderr`).
+
+| Command | Purpose |
+|---|---|
+| `versions` | List built-in public releases & historical roots (`2020`, `2021`, `3.11`, `4.14`, `7.0`–`7.11`) |
+| `resolve` | Resolve `resource_hash` / `BuildKey` / `prefix` from `--version`, `--from-apk`, or `-rh` (`--probe` fetches manifest stats) |
+| `buildkey <path>` | Inspect `.apk`/`.xapk`/`.apkm`/dir/`global-metadata.dat` for version, `compat_key`, and `BuildKey` |
+| `download` | Concurrent HTTP pool (`-j 8`), retries, SHA-1 checkpoint resume, optional `--extract` |
+| `extract-dec` | Unpack `dec/` containers into `images/`, `sprites/`, `audio/`, `video/`, `text/`, `meshes/`, `zip/`, `mono/` (or `--layout bundle`) |
+| `extract` | Decrypt & extract `.xapk` / `.apkm` / `.apk` using the unified `extract-dec` engine |
+| `index` / `search` | Build searchable bundle/linker/localization/`cookieNNNN` index from `Extracted/` or `cdndownload/` |
+| `diff` | Compare two `manifest.json` files and emit a `--list` JSON for incremental `download` |
+| `spine` | Merge multi-skin `.atlas` files into `<skeleton>.atlas` for Spine Skeleton Viewer |
+| `find-roots` | Query Wayback Machine CDX for archived DevPlay CDN roots |
+| `probe-registry` | Query DevPlay `/v4/metadata` registry (`qa` / `prod`) |
+| `ipa` / `ingest` / `sync` | Extract iOS `.ipa`, `adb pull` device caches, or APKPure CI mirror |
 
 ### Known limitations
 
-- The `fsb5` audio package is optional (`pip install fsb5` to enable voice
-  extraction).
-- CDN roots older than 7.x are no longer handed out by the production API; known
-  ones: 2021 (1.1.31), 2022 (3.11.x, Wayback) and 2023 (4.14.x, Wayback).
-- From 7.9 on, every build carries its own `version_compatibility_key`; builds
-  that never shipped (7.9.201, 7.11.001) cannot be opened without their binary.
-- Some 2020 pre-launch roots exist only on `static-stg.devscdn.com` (404 on the
-  production host); pass `--cdn-host static-stg.devscdn.com` for those.
+- `fsb5` is optional (`pip install "ck-downloader[audio]"`); without it, audio banks are saved as raw `.bank` files under `fmod/`.
+- DevPlay's production API no longer issues `resource_hash` for builds older than 7.x; built-in presets include recovered 2020–2023 roots (`0.1.8`–`1.1.31`, `3.11.x`, `4.14.x`).
+- From 7.9 onward, querying DevPlay for a new update requires that build's `version_compatibility_key` and `BuildKey` (pass `--from-apk` once you have the update package).
+- Some 2020 pre-launch roots live only on `static-stg.devscdn.com` (`versions` handles `--cdn-host` automatically).
 
 ---
 
@@ -91,17 +97,19 @@ ck-downloader search cookie0661 gacha
 
 ## 繁體中文
 
-從 **CookieRun: Kingdom（薑餅人王國）** 下載、解密、提取遊戲資產——
-支援 XAPK/IPA 包與 DevPlay CDN，現行版與歷史版本都可以。
+從 **CookieRun: Kingdom（薑餅人王國）** 下載、解密、解包與索引遊戲資產——
+支援 `.xapk`、`.apkm`、`.apk`、`.ipa`、裝置快取與 DevPlay CDN（含現行版與已回收之歷史版本）。
 
 架構靈感取自
 [Blue-Archive-Asset-Downloader](https://github.com/ZM-Kimu/Blue-Archive-Asset-Downloader)。
 
-| 階段 | 狀態 |
+| 能力 | 狀態 |
 |---|---|
-| 提取（XAPK/IPA → 解密 → 素材） | ✅ |
-| 索引／搜尋 | ✅ |
-| CDN 下載（現行版＋歷史版本） | ✅ |
+| 封裝包解包（`.xapk` / `.apkm` / `.apk` / `.ipa`） | ✅ |
+| 多執行緒續傳 CDN 下載（`2021`、`legacy-json`、`zip`） | ✅ |
+| 統一素材抽取引擎（`PNG`、`OGG`、`MP4`、`OBJ`、`Spine`、`MonoBehaviour`、`.zeml` v1/v2） | ✅ |
+| 安裝包自省（自動抽 `BuildKey` ＋ `VersionCompatibilityKey` ＋ 查詢 `/v4/metadata`） | ✅ |
+| 索引／搜尋（`cookieNNNN` ↔ 角色名稱、bundle、本地化字串） | ✅ |
 
 ### 為什麼開源
 
@@ -115,52 +123,56 @@ ck-downloader search cookie0661 gacha
 ### 安裝
 
 ```shell
-pip install -e .        # Python 3.10+
+pip install -e .             # Python 3.10+
+pip install -e ".[audio]"    # 選用：啟用 FSB5 -> .ogg 語音解包
 ```
 
-### 使用
+### 快速上手
 
 ```shell
-# 從 XAPK 提取全部
-ck-downloader extract --xapk CookieRun_7.9.102_APKPure.xapk
+# 列出內建公開版與歷史 CDN root（2020 - 7.11.202）
+ck-downloader versions
 
-# 下載＋解密任意版本的完整 CDN 內容
-ck-downloader download -rh Ui8B1i7Wu3oJl2ro --out cdndownload
+# 一條指令完成下載＋解密＋解包（支援多執行緒與斷點續傳）
+ck-downloader download --version latest --out cdndownload --extract
 
-# 先估大小不下載
-ck-downloader download -rh Ui8B1i7Wu3oJl2ro --dry
+# 遇到未來新版：直接指向 .xapk / .apkm / .apk，自動抽 BuildKey 與相容性 key 並向官網查端點
+ck-downloader download --from-apk CookieRun.apkm --out cdndownload --extract --layout bundle
 
-# 7.8 以前的版本：明文清單＋BuildKey
-ck-downloader download -rh P9Iv2I9iz3ATKzuw \
-  -bk 63ea3a57-0baf-407e-bfc3-8fc570d3f252 --out cdn70
+# 先估大小、不下載（支援 --json 輸出供腳本串接）
+ck-downloader download --version 2021 --dry --json
 
-# 7.x 以前：從 Wayback Machine 回收（見 scripts/find_roots.py）
-ck-downloader download -rh kZpeAURXJxCmnheb \
-  --prefix 4934B0EB23D6CBF777950EF0B5A3160CF7DACBB3 --out hist2022
+# 單獨解包既有安裝包，或把 download 產出的 dec/ 拆成可用素材
+ck-downloader extract --xapk CookieRun.xapk --out Extracted --layout bundle --export-spine
+ck-downloader extract-dec cdndownload/dec Extracted --layout type --export-spine
 
-# 2021 的 root 沒有 token、沒有加密——不用任何參數
-ck-downloader download -rh b8K2pap1iKrlRREb --out hist2021
-
-# 2020 封測的 root 可能只存在於 staging CDN
-ck-downloader download -rh vBoLX7sIzH5kCeVa \
-  --cdn-host static-stg.devscdn.com --out hist2020
-
-# 未公開的 7.x build 也還登記著（7.7 的第一個 patch，從未上架；
-# 見 scripts/qa_registry.py --host account.prod.devsisters.cloud）
-ck-downloader download -rh bKHP6laDxZqEFJCL \
-  -bk 6cabaee3-0d62-458c-84f6-4f35a41330c3 --out unreleased77
-
-# 建索引與搜尋
-ck-downloader index --extract-dir Extracted
-ck-downloader search cookie0661 gacha
+# 建立索引並搜尋（Extracted/ 與 CDN cdndownload/ 皆可直接索引，不需再帶 --xapk）
+ck-downloader index --extract-dir cdndownload
+ck-downloader search "GingerBrave" --json
 ```
+
+### 子命令總覽
+
+所有子命令皆支援 `--json`（進度與診斷訊息會自動導向 `stderr`，`stdout` 只輸出乾淨 JSON）。
+
+| 子命令 | 用途 |
+|---|---|
+| `versions` | 列出內建公開版本與歷史 CDN root（`2020`、`2021`、`3.11`、`4.14`、`7.0`–`7.11`） |
+| `resolve` | 由 `--version`、`--from-apk` 或 `-rh` 解析目標（加 `--probe` 可先抓清單筆數與大小） |
+| `buildkey <path>` | 自 `.apk`/`.xapk`/`.apkm`/目錄/`global-metadata.dat` 抽取版號、`compat_key` 與 `BuildKey` |
+| `download` | 連線池並發下載（`-j 8`）、自動重試、SHA-1 續傳檢查點，可選 `--extract` 直接解包 |
+| `extract-dec` | 將 `dec/` 解成 `images/`、`sprites/`、`audio/`、`video/`、`text/`、`meshes/`、`zip/`、`mono/`（或 `--layout bundle`） |
+| `extract` | 使用統一的 `extract-dec` 引擎解密並解包 `.xapk` / `.apkm` / `.apk` |
+| `index` / `search` | 針對 `Extracted/` 或 `cdndownload/` 建索引並搜尋角色名、`cookieNNNN`、bundle 與字串 |
+| `diff` | 比對兩份 `manifest.json` 並產出可餵給 `download --list` 的增量／補檔清單 |
+| `spine` | 將多頁 `.atlas` 合併為可直接拖入 Spine Skeleton Viewer 的 `<skeleton>.atlas` |
+| `find-roots` | 透過 Wayback Machine CDX 搜尋殘存的歷史 CDN root |
+| `probe-registry` | 查詢 DevPlay `/v4/metadata` 登記表（`qa` / `prod`） |
+| `ipa` / `ingest` / `sync` | 解包 iOS `.ipa`、`adb pull` 裝置快取，或執行 APKPure CI 同步 |
 
 ### 已知限制
 
-- `fsb5` 音訊套件為選用（`pip install fsb5` 可啟用語音提取）。
-- 7.x 以前的 CDN root 已不再由正式環境 API 發放；目前已知的：
-  2021（1.1.31）、2022（3.11.x，Wayback）、2023（4.14.x，Wayback）。
-- 7.9 起每個 build 有自己的 `version_compatibility_key`；從未上架的 build
-  （7.9.201、7.11.001）沒有它的二進位檔就打不開。
-- 部分 2020 封測 root 只存在於 `static-stg.devscdn.com`（正式主機回 404）；
-  抓這些要加 `--cdn-host static-stg.devscdn.com`。
+- `fsb5` 為選用套件（`pip install "ck-downloader[audio]"`）；未安裝時音效庫會原樣保存為 `fmod/*.bank` 而不中斷解包。
+- DevPlay 正式環境 API 已停止發放 7.x 以前版本的 `resource_hash`；內建目錄已收錄已回收的 2020–2023 歷史 root（`0.1.8`–`1.1.31`、`3.11.x`、`4.14.x`）。
+- 7.9 起向 DevPlay 查詢新版必須附帶該版本的 `version_compatibility_key` 與 `BuildKey`；新版釋出後直接傳入 `--from-apk` 即可自動抽取。
+- 部分 2020 封測 root 僅存在於 `static-stg.devscdn.com`（透過 `versions` / `--version` 會自動帶入正確主機）。

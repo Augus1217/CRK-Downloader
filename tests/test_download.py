@@ -483,3 +483,91 @@ def test_run_download_passes_the_cdn_host(tmp_path, monkeypatch):
     monkeypatch.setattr(cdn, "download_entry", lambda srv, prefix, e: PLAIN)
     dl.run_download("RH", tmp_path, cdn_host="static-stg.devscdn.com")
     assert seen["host"] == "static-stg.devscdn.com"
+
+
+def test_run_download_resume_and_force(tmp_path, monkeypatch):
+    a, b = "files/direct-upload/android/a", "files/direct-upload/android/b"
+    files = [entry(a, PLAIN), entry(b, PLAIN)]
+    calls = []
+
+    def fake_dl(srv, prefix, e):
+        calls.append(e["key"])
+        return PLAIN
+
+    install_fake_cdn(monkeypatch, files, {a: PLAIN, b: PLAIN})
+    monkeypatch.setattr(cdn, "download_entry", fake_dl)
+
+    r1 = dl.run_download("RH", tmp_path, build_key="BK", jobs=2)
+    assert (r1["ok"], r1["skipped"], len(calls)) == (2, 0, 2)
+
+    calls.clear()
+    r2 = dl.run_download("RH", tmp_path, build_key="BK", jobs=2)
+    assert (r2["ok"], r2["skipped"], len(calls)) == (0, 2, 0)
+
+    # Deleting one output forces only that entry to re-download on resume.
+    (tmp_path / "dec" / "b").unlink()
+    calls.clear()
+    r3 = dl.run_download("RH", tmp_path, build_key="BK", jobs=2)
+    assert (r3["ok"], r3["skipped"], calls) == (1, 1, [b])
+
+    # force=True ignores checkpoint and re-downloads all.
+    calls.clear()
+    r4 = dl.run_download("RH", tmp_path, build_key="BK", jobs=2, force=True)
+    assert (r4["ok"], r4["skipped"], len(calls)) == (2, 0, 2)
+
+
+def test_run_download_records_http_failure_and_continues(tmp_path, monkeypatch):
+    from ck_downloader.cli import main as cli_main
+
+    a, b = "files/direct-upload/android/good", "files/direct-upload/android/broken"
+    files = [entry(a, PLAIN), entry(b, PLAIN)]
+    install_fake_cdn(monkeypatch, files, {a: PLAIN, b: PLAIN})
+
+    def flaky_dl(srv, prefix, e):
+        if e["key"] == b:
+            raise urllib.error.HTTPError("https://cdn.example/x", 500, "Server Error", None, None)
+        return PLAIN
+
+    monkeypatch.setattr(cdn, "download_entry", flaky_dl)
+    rc = cli_main(["download", "-rh", "RH", "-bk", "BK", "--out", str(tmp_path), "--jobs", "2"])
+    assert rc == 1
+    rep = json.loads((tmp_path / "report.json").read_text())
+    assert (rep["ok"], rep["failed"]) == (1, 1)
+    assert (tmp_path / "failures.json").exists()
+    assert (tmp_path / "dec" / "good").read_bytes() == PLAIN
+
+
+def test_http_get_retries_transient_503(monkeypatch):
+    import requests
+
+    attempts = [0]
+
+    class Resp:
+        def __init__(self, code, content=b""):
+            self.status_code = code
+            self.content = content
+            self.reason = "Err" if code >= 400 else "OK"
+            self.headers = {}
+
+    def fake_get(self, url, timeout=60):
+        attempts[0] += 1
+        if attempts[0] < 3:
+            return Resp(503)
+        return Resp(200, b"ok-bytes")
+
+    monkeypatch.setattr(requests.Session, "get", fake_get)
+    monkeypatch.setattr(cdn.time, "sleep", lambda _: None)
+    with cdn.download_session(jobs=2, retries=3):
+        got = cdn.http_get("https://cdn.example/test")
+    assert got == b"ok-bytes"
+    assert attempts[0] == 3
+
+
+def test_run_download_with_extract_end_to_end(tmp_path, monkeypatch):
+    key = "files/direct-upload/server/cfg.json"
+    install_fake_cdn(monkeypatch, [entry(key, b'{"hello":1}')], {key: b'{"hello":1}'})
+    rep = dl.run_download("RH", tmp_path, build_key="BK", extract=True, extract_jobs=1, layout="bundle")
+    assert rep["ok"] == 1
+    assert rep["extract"]["json"] == 1
+    assert (tmp_path / "extracted" / "assets" / "_server" / "cfg.json").read_bytes() == b'{"hello":1}'
+
