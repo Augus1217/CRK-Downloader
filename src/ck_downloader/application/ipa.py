@@ -9,10 +9,11 @@ import time
 import zipfile
 from pathlib import Path
 
-from ..infrastructure.containers import DEFAULT_TYPES, classify
-from ..infrastructure.crypto import ZIP_PASSWORD, decrypt_legacy, gpart_of, parse_zip
-from .extract import _dec_filename, _decrypt_android_payload
+from ..domain.eras import gpart_of
+from ..domain.formats import DEFAULT_TYPES
+from ..infrastructure.crypto import decrypt_legacy, read_zip_first
 from .extract_dec import extract_dec_dir
+from .staging import stage_decrypted_resource, summarize_extract_stats
 
 BUNDLE_ID = "com.devsisters.ck"
 
@@ -68,11 +69,10 @@ def _load_ipa_manifest(zf: zipfile.ZipFile, idx: dict[str, list[str]]) -> list[d
         raise RuntimeError("metadata.zeson / metadata.zson not found in the IPA — layout may have changed")
     enc = zf.read(meta_members[0])
     dec = enc if enc[:2] == b"PK" else decrypt_legacy(enc, "metadata")
-    for pw in (b"Kookie0551", ZIP_PASSWORD):
-        entries = parse_zip(dec, pw)
-        if entries and entries[0].crc_ok:
-            data = json.loads(entries[0].data)
-            return data if isinstance(data, list) else data.get("files", [])
+    raw_json = read_zip_first(dec, classic_first=True, require_crc=True)
+    if raw_json is not None:
+        data = json.loads(raw_json)
+        return data if isinstance(data, list) else data.get("files", [])
     raise RuntimeError("Could not decrypt IPA metadata manifest")
 
 
@@ -133,32 +133,16 @@ def run_ipa(
             continue
 
         raw = zf.read(candidates[0])
-        dec, kind, scheme = _decrypt_android_payload(raw, key)
-        cls = classify(dec)
-        cls_kind = cls.kind
-        counts[cls_kind] = counts.get(cls_kind, 0) + 1
-        if cls_kind == "ZIP" and cls.ok:
-            counts["zip_ok"] += 1
-        elif cls_kind == "UnityFS" and cls.ok:
-            counts["unityfs_ok"] += 1
-
-        if cls_kind == "ZIP" and gpart in ("assetbundle_index", "assetlinker_index"):
-            for pw in (b"Kookie0551", ZIP_PASSWORD):
-                entries = parse_zip(dec, pw)
-                if entries and entries[0].crc_ok:
-                    (out_dir / f"{gpart}.json").write_bytes(entries[0].data)
-                    break
-
-        if cls_kind == "OTHER" and kind == "unknown":
-            if save_other:
-                bad = out_dir / "_other"
-                bad.mkdir(parents=True, exist_ok=True)
-                (bad / f"{r.get('hash') or gpart}.raw").write_bytes(dec)
-        else:
-            fname = _dec_filename(key, kind, used)
-            sub_dir = dec_dir / "protobuf" if kind == "protobuf" else dec_dir
-            sub_dir.mkdir(parents=True, exist_ok=True)
-            (sub_dir / fname).write_bytes(dec)
+        cls_kind, kind, scheme, valid, _dec_rel = stage_decrypted_resource(
+            raw,
+            key=key,
+            dec_dir=dec_dir,
+            out_dir=out_dir,
+            used=used,
+            counts=counts,
+            save_other_raw_dir=(out_dir / "_other") if save_other else None,
+            fallback_hash=r.get("hash"),
+        )
 
         index_records.append(
             {
@@ -168,7 +152,7 @@ def run_ipa(
                 "container": cls_kind,
                 "sniff": kind,
                 "scheme": scheme,
-                "valid": cls.ok,
+                "valid": valid,
                 "member": candidates[0],
             }
         )
@@ -190,14 +174,7 @@ def run_ipa(
     if not save_dec:
         shutil.rmtree(dec_dir, ignore_errors=True)
 
-    saved = sum(
-        ext_stats.get(k, 0)
-        for k in ("png", "sprite_png", "text", "mesh", "video", "ogg", "zeml", "zip_entry", "fev", "json", "mono", "protobuf")
-    )
-    errors = sum(
-        ext_stats.get(k, 0)
-        for k in ("obj_err", "hard_fail", "fsb_parse_fail", "ogg_fail", "zip_fail", "zip_entry_fail", "ufs_load_fail")
-    ) + counts["missing"]
+    saved, errors = summarize_extract_stats(ext_stats, missing=counts["missing"], include_protobuf=True)
 
     summary = {
         "records": len(records),

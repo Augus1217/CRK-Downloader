@@ -28,12 +28,22 @@ import zipfile
 import requests
 from requests.adapters import HTTPAdapter
 
-from .crypto import EPOCH_SALT, MK_DEFAULT, ZIP_PASSWORD, decrypt_legacy, decrypt_v2, gpart_of, sniff_container
+from ..domain.eras import (
+    BUILDKEY_165,
+    CDN_HOST_PROD,
+    EPOCH_SALT,
+    ERA_2021,
+    ERA_LEGACY_JSON,
+    ERA_ZIP,
+    MK_DEFAULT,
+    ZIP_PW_SALT,
+    gpart_of,
+)
+from ..domain.formats import sniff_container
+from .crypto import decrypt_legacy, decrypt_v2, read_zipfile_entry
 
 SRV_TPL = "https://{host}/ck/resource/{rh}"
-CDN_HOST = "static.devscdn.com"
-ZIP_PW_SALT = "1u05t4Obdu+YxKapFTxDZA=="
-BUILDKEY_165 = "bda24e6c-a05c-4687-b82e-39d886b5d3fa"   # 1.6.5 / 7.11 family (per-VERSION)
+CDN_HOST = CDN_HOST_PROD
 USER_AGENT = "UnityWebRequest/1.0"
 RETRYABLE_STATUS = {408, 429, 500, 502, 503, 504}
 
@@ -245,9 +255,4 @@ def decrypt_resource(
 def extract_zeson(pt: bytes) -> dict:
     """zeson/zson zip -> {name: inner_bytes} (auto ZipCrypto)."""
     zz = zipfile.ZipFile(io.BytesIO(pt))
-    out = {}
-    for nm in zz.namelist():
-        info = zz.getinfo(nm)
-        inner = zz.read(nm, pwd=ZIP_PASSWORD) if info.flag_bits & 1 else zz.read(nm)
-        out[nm] = inner
-    return out
+    return {nm: read_zipfile_entry(zz, nm, classic_first=False) for nm in zz.namelist()}

@@ -84,6 +84,21 @@ Every command supports `--json` for machine-readable output (logs move to `stder
 | `probe-registry` | Query DevPlay `/v4/metadata` registry (`qa` / `prod`) |
 | `ipa` / `ingest` / `sync` | Extract iOS `.ipa`, `adb pull` device caches, or APKPure CI mirror |
 
+### Architecture
+
+Three layers, enforced by `tests/test_architecture.py`:
+
+- `domain/` — pure CRK rules with no I/O: models (`CatalogEntry`, `ResolvedTarget`, `ZipEntry`, …),
+  era/password rules (`zip_password_candidates`, `patchset_zip_password`, `is_encrypted_era`) and
+  payload format sniffing / naming (`sniff_container`, `looks_like_text`, `is_protobuf_wire`).
+- `infrastructure/` — adapters: CDN/HTTP, crypto (`decrypt_payload` unified sniff→v2→legacy pipeline,
+  `parse_zip_any`, `read_zip_first`), Android package inspection, XAPK/APKM, ZEML, catalog data.
+- `application/` — use cases (`download`, `extract`, `extract_dec`, `ipa`, `ingest`, `indexer`, `sync`,
+  `staging`, `catalog_ops`, …). `cli.py` only calls `application/` (plus `domain/` constants).
+
+`domain/` never imports `application/` or `infrastructure/`; `infrastructure/` never imports
+`application/` or `cli`; `cli.py` never imports `infrastructure/` directly.
+
 ### Known limitations
 
 - `fsb5` is optional (`pip install "ck-downloader[audio]"`); without it, audio banks are saved as raw `.bank` files under `fmod/`.
@@ -169,6 +184,21 @@ ck-downloader search "GingerBrave" --json
 | `find-roots` | 透過 Wayback Machine CDX 搜尋殘存的歷史 CDN root |
 | `probe-registry` | 查詢 DevPlay `/v4/metadata` 登記表（`qa` / `prod`） |
 | `ipa` / `ingest` / `sync` | 解包 iOS `.ipa`、`adb pull` 裝置快取，或執行 APKPure CI 同步 |
+
+### 架構
+
+三層結構，由 `tests/test_architecture.py` 以 AST 強制檢查：
+
+- `domain/` — 無 I/O 的純 CRK 規則：資料模型（`CatalogEntry`、`ResolvedTarget`、`ZipEntry` 等）、
+  時代／密碼規則（`zip_password_candidates`、`patchset_zip_password`、`is_encrypted_era`）與
+  容器嗅探／命名（`sniff_container`、`looks_like_text`、`is_protobuf_wire`）。
+- `infrastructure/` — 轉接層：CDN／HTTP、加解密（`decrypt_payload` 統一 sniff→v2→legacy 管線、
+  `parse_zip_any`、`read_zip_first`）、Android 套件自省、XAPK/APKM、ZEML 與內建目錄資料。
+- `application/` — 用例層（`download`、`extract`、`extract_dec`、`ipa`、`ingest`、`indexer`、`sync`、
+  `staging`、`catalog_ops` 等）；`cli.py` 只呼叫 `application/`（以及 `domain/` 常數）。
+
+邊界：`domain/` 不匯入 `application/` 或 `infrastructure/`；`infrastructure/` 不匯入
+`application/` 或 `cli`；`cli.py` 不直接匯入 `infrastructure/`。
 
 ### 已知限制
 

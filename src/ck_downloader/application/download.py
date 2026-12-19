@@ -24,85 +24,28 @@ import time
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from pathlib import Path
 
-from ..infrastructure import cdn
-from ..infrastructure.crypto import (
+from ..domain.eras import (
     EPOCH_SALT,
     MK_DEFAULT,
-    decrypt_legacy,
-    decrypt_v2,
     gpart_of,
-    sniff_container,
+    is_encrypted_era,
+    uses_bundle_pass,
 )
+from ..domain.formats import (
+    CONTAINER_SUFFIX,
+    ZESON_SUFFIXES,
+    is_protobuf_wire as _is_protobuf,
+    looks_like_text as _looks_text,
+    unique_name as _unique_name,
+)
+from ..infrastructure import cdn
+from ..infrastructure.crypto import decrypt_legacy, decrypt_payload
 
-CONTAINER_SUFFIX = {"unityfs": ".bundle", "riff": ".bundle", "fsb5": ".bundle", "ogg": ".bundle"}
-ZESON_SUFFIXES = (".zeson", ".zson")
 CHECKPOINT_FILE = "_download_done.jsonl"
 
 
 def sha1u(data: bytes) -> str:
     return hashlib.sha1(data).hexdigest().upper()
-
-
-def _looks_text(data: bytes) -> bool:
-    """Plaintext text files (Unity .manifest, .atlas, CSV with CJK text, ...) are not containers."""
-    sample = data[:8192]
-    if not sample:
-        return False
-    try:
-        text = sample.decode("utf-8")
-    except UnicodeDecodeError as e:
-        if e.start < len(sample) - 4:
-            return False
-        sample = sample[: e.start]
-        text = sample.decode("utf-8", errors="ignore")
-        if not text:
-            return False
-    if any(ord(ch) < 32 or 127 <= ord(ch) < 160 for ch in text if ch not in "\t\n\r"):
-        return False
-    printable = sum(1 for ch in text if ch in "\t\n\r" or 32 <= ord(ch) < 127)
-    return printable / len(text) >= 0.5
-
-
-def _is_protobuf(data: bytes) -> bool:
-    """True when the whole buffer parses as protobuf wire format."""
-
-    def varint(pos: int):
-        v, shift = 0, 0
-        while pos < len(data) and shift < 70:
-            b = data[pos]
-            v |= (b & 0x7F) << shift
-            pos += 1
-            if not b & 0x80:
-                return v, pos
-            shift += 7
-        return None
-
-    pos = fields = 0
-    while pos < len(data):
-        tag = varint(pos)
-        if tag is None or tag[0] >> 3 == 0:
-            return False
-        pos, wt = tag[1], tag[0] & 7
-        if wt == 0:
-            v = varint(pos)
-            if v is None:
-                return False
-            pos = v[1]
-        elif wt == 1:
-            pos += 8
-        elif wt == 2:
-            ln = varint(pos)
-            if ln is None:
-                return False
-            pos = ln[1] + ln[0]
-        elif wt == 5:
-            pos += 4
-        else:
-            return False
-        if pos > len(data):
-            return False
-        fields += 1
-    return fields > 0
 
 
 def decrypt_entry(
@@ -114,31 +57,16 @@ def decrypt_entry(
     encrypted: bool = True,
 ):
     """Content-sniffed decryption. Returns (plaintext, kind, scheme) or (None, None, None)."""
-    if not data:
-        return data, "text", "plaintext"
-    kind = sniff_container(data)
-    if kind:
-        return data, kind, "plaintext"
-    texty = _looks_text(data)
-    if texty and (not encrypted or len(data) >= 32):
-        return data, "text", "plaintext"
-    if not encrypted:
-        return (data, "protobuf", "plaintext") if _is_protobuf(data) else (None, None, None)
-    stem = gpart_of(key)
-    for sec in secrets:
-        cand = decrypt_v2(data, sec, stem, mk, salt)
-        kind = sniff_container(cand)
-        if kind:
-            return cand, kind, "v2"
-    basename = key.replace("\\", "/").rsplit("/", 1)[-1]
-    for name in dict.fromkeys((basename, stem)):
-        cand = decrypt_legacy(data, name)
-        kind = sniff_container(cand)
-        if kind:
-            return cand, kind, "legacy"
-    if texty:
-        return data, "text", "plaintext"
-    return None, None, None
+    return decrypt_payload(
+        data,
+        key,
+        secrets=secrets,
+        mk=mk,
+        salt=salt,
+        encrypted=encrypted,
+        stem_first=False,
+        legacy_fn=decrypt_legacy,
+    )
 
 
 def _unique_name(name: str, used: set[str]) -> str:
@@ -274,11 +202,11 @@ def run_download(
             print(f"[download] bundle_pass current={cur!r} previous={prev!r}", file=stream, flush=True)
         else:
             cur, prev = "", ""
-            secrets = [] if era in ("legacy-json", "2021") else [build_key, ""]
+            secrets = [build_key, ""] if uses_bundle_pass(era) else []
             msg = (
-                "[download] no bundle_pass: legacy era, v2 skipped"
-                if era in ("legacy-json", "2021")
-                else "[download] no bundle_pass entry: v2 falls back to BuildKey/empty"
+                "[download] no bundle_pass entry: v2 falls back to BuildKey/empty"
+                if uses_bundle_pass(era)
+                else "[download] no bundle_pass: legacy era, v2 skipped"
             )
             print(msg, file=stream, flush=True)
 
@@ -403,7 +331,7 @@ def run_download(
 
             actual_hash = sha1u(data)
             mismatch = bool(expected_hash and expected_hash != actual_hash)
-            pt, kind, scheme = decrypt_entry(data, key, secrets, mk, salt, encrypted=era != "2021")
+            pt, kind, scheme = decrypt_entry(data, key, secrets, mk, salt, encrypted=is_encrypted_era(era))
             if pt is None:
                 _save_raw(raw_dir, key, data)
                 with lock:

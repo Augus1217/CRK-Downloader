@@ -1,4 +1,4 @@
-"""EncryptStream cryptography for CookieRun: Kingdom (CRK 7.9.102+).
+"""EncryptStream cryptography and unified container decryption for CookieRun: Kingdom.
 
 Reverse-engineered from libil2cpp.so (EncryptStream / EncryptStream.ChaCha20):
 
@@ -13,33 +13,39 @@ Reverse-engineered from libil2cpp.so (EncryptStream / EncryptStream.ChaCha20):
   gpart = Path.GetFileNameWithoutExtension(encryptPath)
           (program-level proof: CreateEncryptKey @0x5D4CAD8 -> Path.GetFileNameWithoutExtension)
 
-  ZipCrypto default password (GetZipDefaultPassword, `new Random(0)` derived):
-      6yC&Gq#HgmbQ6JQ6CktijiJK9?SjM!K8!zrd$trDc4
+Canonical constants (MK_DEFAULT, EPOCH_SALT, LEGACY_SALT, ZIP_PASSWORD, CLASSIC_ZIP_PASSWORD)
+live in `ck_downloader.domain.eras` and are re-exported here for compatibility.
 """
 from __future__ import annotations
 
 import hashlib
 import hmac
-import json
 import struct
+import zipfile
 import zlib
+from collections.abc import Callable, Sequence
 
-SALT = b"qjtjtqjrjd!"
-ZIP_PASSWORD = b"6yC&Gq#HgmbQ6JQ6CktijiJK9?SjM!K8!zrd$trDc4"
+from ..domain.eras import (
+    CLASSIC_ZIP_PASSWORD,
+    EPOCH_SALT,
+    LEGACY_SALT,
+    MK_DEFAULT,
+    ZIP_PASSWORD,
+    gpart_of,
+    zip_password_candidates,
+)
+from ..domain.formats import is_protobuf_wire, looks_like_text, sniff_container
+from ..domain.models import ZipEntry
+
+SALT = LEGACY_SALT
 
 # --------------------------------------------------------------------------- #
 # Legacy scheme
 # --------------------------------------------------------------------------- #
 
 
-def gpart_of(encrypt_path: str) -> str:
-    """Path.GetFileNameWithoutExtension equivalent."""
-    base = encrypt_path.replace("\\", "/").rsplit("/", 1)[-1]
-    return base.rsplit(".", 1)[0] if "." in base else base
-
-
 def legacy_key(gpart: str) -> bytes:
-    return hashlib.sha512(gpart.encode("utf-8") + SALT).digest()
+    return hashlib.sha512(gpart.encode("utf-8") + LEGACY_SALT).digest()
 
 
 def _rotl8(v: int, r: int) -> int:
@@ -103,17 +109,6 @@ def crc32(data: bytes) -> int:
 # --------------------------------------------------------------------------- #
 
 
-class ZipEntry:
-    __slots__ = ("name", "data", "crc", "crc_ok", "method")
-
-    def __init__(self, name: bytes, data: bytes, crc: int, crc_ok: bool, method: int):
-        self.name = name
-        self.data = data
-        self.crc = crc
-        self.crc_ok = crc_ok
-        self.method = method
-
-
 def _zip64_sizes(extra: bytes, usize: int, csize: int) -> tuple[int, int]:
     """Resolve ZIP64 sizes from extra field 0x0001 (local-header order: usize, csize)."""
     p = 0
@@ -170,27 +165,63 @@ def parse_zip(data: bytes, password: bytes = ZIP_PASSWORD) -> list[ZipEntry]:
     return entries
 
 
+def parse_zip_any(
+    data: bytes,
+    *,
+    preferred: bytes | None = None,
+    classic_first: bool = True,
+    require_crc: bool = True,
+) -> list[ZipEntry]:
+    """Parse a ZipCrypto archive trying all known CRK inner passwords."""
+    for pw in zip_password_candidates(preferred=preferred, classic_first=classic_first):
+        entries = parse_zip(data, pw)
+        if entries and entries[0].crc_ok:
+            return entries
+    if not require_crc:
+        return parse_zip(data)
+    return []
+
+
+def read_zip_first(
+    data: bytes,
+    *,
+    preferred: bytes | None = None,
+    classic_first: bool = True,
+    require_crc: bool = False,
+) -> bytes | None:
+    """Return the first entry payload of a plaintext or ZipCrypto archive."""
+    entries = parse_zip_any(
+        data,
+        preferred=preferred,
+        classic_first=classic_first,
+        require_crc=require_crc,
+    )
+    return entries[0].data if entries else None
+
+
+def read_zipfile_entry(
+    zf: zipfile.ZipFile,
+    member: str,
+    *,
+    preferred: bytes | None = None,
+    classic_first: bool = False,
+) -> bytes:
+    """Read an entry from an open stdlib ZipFile, auto-trying CRK ZipCrypto passwords."""
+    info = zf.getinfo(member)
+    if not (info.flag_bits & 1):
+        return zf.read(member)
+    last_exc: Exception | None = None
+    for cand_pw in zip_password_candidates(preferred=preferred, classic_first=classic_first):
+        try:
+            return zf.read(member, pwd=cand_pw)
+        except Exception as exc:
+            last_exc = exc
+    raise ValueError(f"bad ZipCrypto password or corrupt entry {member!r}") from last_exc
+
+
 # --------------------------------------------------------------------------- #
 # ChaCha20 scheme ("v2") — fully reversed 2026-11-22 from decrypted 1.6.5 .text
-# (EncryptStream.CreateChaCha20Key / ApplyChaCha20 / ApplySparseEncryption /
-#  GetSparseRangeOffset @0xa6d3a80; verified: 41/41 CDN bundles pass UnityPy)
-#
-#   dataKey  = HKDF-SHA256(MK, EpochSalt, "EncryptStream/v2/{secret}/Data/{gpart}", 44)
-#   schedKey = HKDF-SHA256(MK, EpochSalt, "EncryptStream/v2/{secret}/Schedule/{gpart}", 44)
-#   key = km[:32], nonce = km[32:44]
-#   [0, 16384)  (.bank: 524288):  continuous ChaCha20, counter = pos // 64
-#   beyond: per 16384-byte page, ONE 64-byte window:
-#       off = uint32le(schedule_chacha20(counter=page)[0:4]) % 16321
-#       window decrypted with dataKey at ABSOLUTE position (counter = ws // 64)
-#   everything else outside windows: PLAINTEXT
-#
-#   MK = MasterKeyPartA ^ MasterKeyPartB, EpochSalt = 16B — cross-version constants:
-#       MK   = 73a345be1285412550fdffe182247cc4d95478f6fb6aa47556cc9c0ae5f32d58
-#       salt = 96289932d7d420186eef6f25362e40ca
 # --------------------------------------------------------------------------- #
-
-MK_DEFAULT = bytes.fromhex("73a345be1285412550fdffe182247cc4d95478f6fb6aa47556cc9c0ae5f32d58")
-EPOCH_SALT = bytes.fromhex("96289932d7d420186eef6f25362e40ca")
 
 
 def hkdf_sha256(ikm: bytes, salt: bytes, info: bytes, length: int = 44) -> bytes:
@@ -239,8 +270,13 @@ def v2_info(secret: str, gpart: str, kind: str = "Data") -> bytes:
     return pre + f"/{kind}/{gpart}".encode()
 
 
-def decrypt_v2(enc: bytes, secret: str, gpart: str,
-               mk: bytes = MK_DEFAULT, salt: bytes = EPOCH_SALT) -> bytes:
+def decrypt_v2(
+    enc: bytes,
+    secret: str,
+    gpart: str,
+    mk: bytes = MK_DEFAULT,
+    salt: bytes = EPOCH_SALT,
+) -> bytes:
     """Decrypt an EncryptStream v2 (ChaCha20) payload, continuous + sparse regions."""
     dkm = hkdf_sha256(mk, salt, v2_info(secret, gpart, "Data"), 44)
     skm = hkdf_sha256(mk, salt, v2_info(secret, gpart, "Schedule"), 44)
@@ -270,19 +306,71 @@ def decrypt_v2(enc: bytes, secret: str, gpart: str,
     return bytes(out)
 
 
-def sniff_container(pt: bytes) -> str | None:
-    if pt[:8] == b"UnityFS\x00" or pt[:7] == b"UnityFS":
-        return "unityfs"
-    if pt[:4] == b"PK\x03\x04":
-        return "zip"
-    if pt[:4] in (b"RIFF", b"FSB5", b"OggS"):
-        return pt[:4].decode().lower()
-    # Any valid JSON document (incl. empty [] / {} and pretty-printed ones);
-    # json.loads is the actual gate, so this cannot false-positive on ciphertext.
-    if pt.lstrip()[:1] in (b"{", b"["):
-        try:
-            json.loads(pt)
-            return "json"
-        except (ValueError, UnicodeDecodeError):
-            return None
-    return None
+# --------------------------------------------------------------------------- #
+# Unified payload decryption pipeline
+# --------------------------------------------------------------------------- #
+
+
+def decrypt_payload(
+    data: bytes,
+    key: str,
+    *,
+    secrets: Sequence[str] = (),
+    mk: bytes = MK_DEFAULT,
+    salt: bytes = EPOCH_SALT,
+    encrypted: bool = True,
+    stem_first: bool = False,
+    allow_encrypted_protobuf: bool = False,
+    legacy_fn: Callable[[bytes, str], bytes] | None = None,
+) -> tuple[bytes | None, str | None, str | None]:
+    """Content-sniffed decryption. Returns (plaintext, kind, scheme) or (None, None, None)."""
+    if not data:
+        return data, "text", "plaintext"
+    kind = sniff_container(data)
+    if kind:
+        return data, kind, "plaintext"
+    texty = looks_like_text(data)
+    if texty and (not encrypted or len(data) >= 32):
+        return data, "text", "plaintext"
+    if not encrypted:
+        return (data, "protobuf", "plaintext") if is_protobuf_wire(data) else (None, None, None)
+
+    stem = gpart_of(key)
+    for sec in secrets:
+        cand = decrypt_v2(data, sec, stem, mk, salt)
+        kind = sniff_container(cand)
+        if kind:
+            return cand, kind, "v2"
+
+    basename = key.replace("\\", "/").rsplit("/", 1)[-1]
+    names = (stem, basename) if stem_first else (basename, stem)
+    legacy_dec = decrypt_legacy if legacy_fn is None else legacy_fn
+    for name in dict.fromkeys(names):
+        cand = legacy_dec(data, name)
+        kind = sniff_container(cand)
+        if kind:
+            return cand, kind, "legacy"
+
+    if texty:
+        return data, "text", "plaintext"
+    if allow_encrypted_protobuf and is_protobuf_wire(data):
+        return data, "protobuf", "plaintext"
+    return None, None, None
+
+
+def decrypt_android_payload(enc: bytes, key: str) -> tuple[bytes, str, str]:
+    """Decrypt a resource payload from an Android asset pack or IPA.
+
+    Always returns (bytes, kind, scheme); unrecognized bytes fall back to
+    legacy-decrypted bytes with kind='unknown' so callers can inspect them.
+    """
+    pt, kind, scheme = decrypt_payload(
+        enc,
+        key,
+        encrypted=True,
+        stem_first=True,
+        allow_encrypted_protobuf=True,
+    )
+    if pt is not None and kind is not None and scheme is not None:
+        return pt, kind, scheme
+    return decrypt_legacy(enc, gpart_of(key)), "unknown", "legacy"

@@ -9,31 +9,13 @@ import io
 import re
 import struct
 import zipfile
-from dataclasses import asdict, dataclass
 from pathlib import Path
 
+from ..domain.models import AndroidPackageInfo
 from .buildkey import extract_buildkey
 from .catalog import guess_buildkey
 
 UUID_RE = re.compile(r"^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$")
-
-
-@dataclass(frozen=True)
-class AndroidPackageInfo:
-    path: str
-    container_kind: str        # "apk" | "xapk" | "apkm" | "dir"
-    package: str | None = None
-    version_name: str | None = None
-    version_code: str | None = None
-    compat_key: str | None = None
-    build_key: str | None = None
-    build_key_source: str | None = None
-    base_apk_member: str | None = None
-    asset_pack_member: str | None = None
-    has_asset_pack: bool = False
-
-    def to_dict(self) -> dict:
-        return asdict(self)
 
 
 def _utf8_len(b: bytes, i: int) -> tuple[int, int]:

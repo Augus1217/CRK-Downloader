@@ -15,11 +15,13 @@ import sys
 import time
 from pathlib import Path
 
+from ..domain.eras import gpart_of, split_zeml_name
+from ..domain.formats import INDEX_GPARTS as _DOMAIN_INDEX_GPARTS
 from ..infrastructure import xapk
-from ..infrastructure.crypto import ZIP_PASSWORD, decrypt_legacy, gpart_of, parse_zip
-from ..infrastructure.zeml import parse_string_table, split_zeml_name
+from ..infrastructure.crypto import decrypt_legacy, parse_zip_any, read_zip_first
+from ..infrastructure.zeml import parse_string_table
 
-INDEX_GPARTS = ("assetbundle_index", "assetlinker_index")
+INDEX_GPARTS = _DOMAIN_INDEX_GPARTS
 COOKIE_RE = re.compile(r"cookie(\d{3,4})(s\d{2})?$", re.IGNORECASE)
 LANG_CODES = {"en", "ja", "ko", "zh-Hant", "zh-Hans", "de", "fr", "es", "th", "id", "pt", "pt-BR", "es-419", "ru", "vi"}
 
@@ -74,13 +76,7 @@ def parse_characterlists(data: bytes) -> list[dict]:
 
 
 def _read_zip_first(dec: bytes) -> bytes | None:
-    for pw in (b"Kookie0551", ZIP_PASSWORD):
-        entries = parse_zip(dec, pw)
-        if entries and entries[0].crc_ok:
-            return entries[0].data
-    if entries := parse_zip(dec):
-        return entries[0].data
-    return None
+    return read_zip_first(dec, classic_first=True, require_crc=False)
 
 
 def _ensure_index_files(pack: Path, extract_dir: Path) -> None:
@@ -240,10 +236,9 @@ def _find_characterlists(roots: list[Path], pack: Path | None = None, records: l
                     gpart = gpart_of(r["key"])
                     enc = xapk.read_resource(pack, r["hash"])
                     dec = enc if enc[:2] == b"PK" else decrypt_legacy(enc, gpart)
-                    for pw in (b"Kookie0551", ZIP_PASSWORD):
-                        for e in parse_zip(dec, pw):
-                            if e.name.decode("utf-8", "replace").endswith("CharacterLists") and e.crc_ok:
-                                return e.data
+                    for e in parse_zip_any(dec, classic_first=True, require_crc=True):
+                        if e.name.decode("utf-8", "replace").endswith("CharacterLists") and e.crc_ok:
+                            return e.data
                 except Exception:
                     continue
     return None

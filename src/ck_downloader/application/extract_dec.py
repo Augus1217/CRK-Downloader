@@ -35,22 +35,18 @@ from collections import Counter
 from concurrent.futures import ProcessPoolExecutor, as_completed
 from pathlib import Path
 
+from ..domain.eras import patchset_zip_password
+from ..domain.formats import safe_name
+from ..infrastructure.crypto import read_zipfile_entry
 from ..infrastructure.zeml import parse_string_table
-
-ZIP_PW_INNER = "6yC&Gq#HgmbQ6JQ6CktijiJK9?SjM!K8!zrd$trDc4"
-ZIP_PW_PATCHSET = "d8a1a1c37f0ca0ed3a1b6e6ba9b8b3a4"  # placeholder, replaced at runtime
-RK = "patch-data-dc6cec-23bd7b-39c076"
-SALT = "1u05t4Obdu+YxKapFTxDZA=="
 
 
 def safe(name, maxlen=110):
-    s = "".join(c if (c.isalnum() or c in "._- @+()[]") else "_" for c in str(name))
-    return (s[:maxlen] or "unnamed").strip(" .") or "unnamed"
+    return safe_name(name, maxlen=maxlen, extra_chars="._- @+()[]")
 
 
 def patchset_pw():
-    import hashlib
-    return hashlib.sha1((RK + SALT).encode()).hexdigest().upper().encode()
+    return patchset_zip_password()
 
 
 def _cat_dir(out: Path, layout: str, cat: str, container: str) -> Path:
@@ -521,17 +517,12 @@ def extract_zip(
     ps_pw = patchset_pw() if name.startswith("PatchBinarySet") else None
     for n in zz.namelist():
         info = zz.getinfo(n)
-        pwd = None
-        if info.flag_bits & 1:
-            pwd = ps_pw if ps_pw else ZIP_PW_INNER.encode()
         blob = None
-        if pwd is not None:
-            for cand_pw in dict.fromkeys((pwd, ZIP_PW_INNER.encode(), b"Kookie0551")):
-                try:
-                    blob = zz.read(n, pwd=cand_pw)
-                    break
-                except Exception:
-                    blob = None
+        if info.flag_bits & 1:
+            try:
+                blob = read_zipfile_entry(zz, n, preferred=ps_pw, classic_first=False)
+            except Exception:
+                blob = None
             if blob is None:
                 stats["zip_entry_fail"] += 1
                 if len(errs) < 300:

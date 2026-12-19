@@ -9,22 +9,11 @@ Decrypted .resource payloads are one of:
 from __future__ import annotations
 
 import struct
-from dataclasses import dataclass, field
 from pathlib import Path
 
-from .crypto import parse_zip
-
-UNITYFS_MAGIC = b"UnityFS\x00"
-RIFF_MAGIC = b"RIFF"
-
-
-@dataclass
-class Classified:
-    kind: str                     # ZIP | UnityFS | FMOD | OTHER
-    detail: str = ""
-    ok: bool = False              # validation result (CRC for ZIP, header/size for UnityFS)
-    zip_entries: list = field(default_factory=list)
-    raw: bytes = b""
+from ..domain.formats import DEFAULT_TYPES, RIFF_MAGIC, UNITYFS_MAGIC, safe_name
+from ..domain.models import Classified
+from .crypto import parse_zip_any
 
 
 def classify(dec: bytes) -> Classified:
@@ -39,10 +28,9 @@ def classify(dec: bytes) -> Classified:
 
 def _classify_zip(dec: bytes) -> Classified:
     try:
-        entries = parse_zip(dec)
+        entries = parse_zip_any(dec, require_crc=False)
     except Exception as e:  # pragma: no cover
         return Classified(kind="ZIP", ok=False, detail=f"parse error: {e}", raw=dec)
-    names = [e.name.decode("utf-8", "replace") for e in entries]
     all_ok = all(e.crc_ok for e in entries) if entries else False
     return Classified(kind="ZIP", ok=all_ok, detail=f"{len(entries)} entries", zip_entries=entries, raw=dec)
 
@@ -61,11 +49,8 @@ def _classify_unityfs(dec: bytes) -> Classified:
         return Classified(kind="UnityFS", ok=False, detail=f"header error: {e}", raw=dec)
 
 
-# --------------------------------------------------------------------------- #
-# UnityFS extraction via UnityPy
-# --------------------------------------------------------------------------- #
-
-DEFAULT_TYPES = ("texture", "sprite", "text")
+def _safe(name: str) -> str:
+    return safe_name(name, maxlen=120, extra_chars="._- ")
 
 
 def extract_unityfs(
@@ -163,7 +148,3 @@ def extract_unityfs(
                 except Exception:
                     stats["errors"] += 1
     return stats
-
-
-def _safe(name: str) -> str:
-    return "".join(c if c.isalnum() or c in "._- " else "_" for c in name)[:120] or "unnamed"

@@ -20,6 +20,8 @@ from __future__ import annotations
 import struct
 import zlib
 
+from ..domain.eras import split_zeml_name
+
 
 def _read_u32_table(data: bytes, pos: int) -> tuple[list[int], int]:
     """Read a monotonic u32 table (stops on first decrease / out-of-range)."""
@@ -172,15 +174,3 @@ def parse_string_table(data: bytes) -> dict[str, str]:
     except IndexError:
         pass
     return out
-
-
-def split_zeml_name(gpart: str) -> tuple[str, str, str]:
-    """de_cookietalk_1073961114 -> (lang='de', category='cookietalk', id='1073961114')
-    zh-Hant_cookietalk_x    -> (lang='zh-Hant', ...)
-    """
-    parts = gpart.split("_", 2)
-    if len(parts) >= 3 and (len(parts[0]) == 2 or parts[0] in ("zh-Hant", "zh-Hans", "pt-BR", "es-419")):
-        return parts[0], parts[1], parts[2]
-    if len(parts) == 2:
-        return parts[0], parts[1], ""
-    return "", gpart, ""

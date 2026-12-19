@@ -7,10 +7,11 @@ import sys
 import time
 from pathlib import Path
 
-from ..infrastructure.containers import DEFAULT_TYPES, classify
+from ..domain.formats import CONTAINER_SUFFIX, DEFAULT_TYPES, unique_name as _unique_name
+from ..infrastructure.containers import classify
 from ..infrastructure.crypto import decrypt_legacy, sniff_container
-from .download import CONTAINER_SUFFIX, _unique_name
 from .extract_dec import extract_dec_dir
+from .staging import summarize_extract_stats
 
 
 def _try_gpart_names(path: Path) -> list[str]:
@@ -108,14 +109,7 @@ def run_ingest(
     if not save_dec:
         shutil.rmtree(dec_dir, ignore_errors=True)
 
-    saved = sum(
-        ext_stats.get(k, 0)
-        for k in ("png", "sprite_png", "text", "mesh", "video", "ogg", "zeml", "zip_entry", "fev", "json", "mono")
-    )
-    errors = sum(
-        ext_stats.get(k, 0)
-        for k in ("obj_err", "hard_fail", "fsb_parse_fail", "ogg_fail", "zip_fail", "zip_entry_fail", "ufs_load_fail")
-    )
+    saved, errors = summarize_extract_stats(ext_stats, include_protobuf=False)
     summary = {**counts, "saved": saved, "errors": errors, "layout": layout, "extract": ext_stats, "elapsed_sec": round(time.time() - t0, 1)}
     (out_dir / "ingest_index.json").write_text(
         json.dumps({"records": records, "stats": summary}, indent=1, ensure_ascii=False),

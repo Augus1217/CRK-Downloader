@@ -7,57 +7,10 @@ import sys
 import time
 from pathlib import Path
 
+from ..domain.eras import gpart_of
 from ..infrastructure import xapk
-from ..infrastructure.containers import classify
-from ..infrastructure.crypto import ZIP_PASSWORD, decrypt_legacy, gpart_of, parse_zip, sniff_container
-from .download import CONTAINER_SUFFIX, _is_protobuf, _looks_text, _unique_name
 from .extract_dec import extract_dec_dir
-
-INDEX_KEYS = {"assetbundle_index", "assetlinker_index"}
-
-
-def _decrypt_android_payload(enc: bytes, key: str) -> tuple[bytes, str, str]:
-    """Decrypt a resource payload from an Android asset pack.
-
-    Returns (plaintext_bytes, container_kind, scheme).
-    """
-    if not enc:
-        return enc, "text", "plaintext"
-    kind = sniff_container(enc)
-    if kind:
-        return enc, kind, "plaintext"
-    if _looks_text(enc) and len(enc) >= 32:
-        return enc, "text", "plaintext"
-
-    stem = gpart_of(key)
-    basename = key.replace("\\", "/").rsplit("/", 1)[-1]
-    for name in dict.fromkeys((stem, basename)):
-        cand = decrypt_legacy(enc, name)
-        kind = sniff_container(cand)
-        if kind:
-            return cand, kind, "legacy"
-
-    if _looks_text(enc):
-        return enc, "text", "plaintext"
-    if _is_protobuf(enc):
-        return enc, "protobuf", "plaintext"
-    # Fallback: legacy decrypt with stem so unknown/corrupt payloads are still inspectable
-    return decrypt_legacy(enc, stem), "unknown", "legacy"
-
-
-def _dec_filename(key: str, kind: str, used: set[str]) -> str:
-    base = key.replace("\\", "/").rsplit("/", 1)[-1]
-    if kind == "zip":
-        return _unique_name(base if base.endswith((".zeson", ".zson", ".zip")) else f"{gpart_of(key)}.zeson", used)
-    if kind in CONTAINER_SUFFIX:
-        return _unique_name(gpart_of(key) + CONTAINER_SUFFIX[kind], used)
-    if kind == "json":
-        return _unique_name(base if base.endswith(".json") else f"{gpart_of(key)}.json", used)
-    if kind == "protobuf":
-        return _unique_name(f"{base}.bin", used)
-    if kind == "text":
-        return _unique_name(base, used)
-    return _unique_name(base, used)
+from .staging import stage_decrypted_resource, summarize_extract_stats
 
 
 def run_extract(
@@ -118,27 +71,14 @@ def run_extract(
         if save_raw:
             (raw_dir / key.replace("\\", "/").replace("/", "_")).write_bytes(enc)
 
-        dec, kind, scheme = _decrypt_android_payload(enc, key)
-        cls = classify(dec)
-        cls_kind = cls.kind
-        counts[cls_kind] = counts.get(cls_kind, 0) + 1
-        if cls_kind == "ZIP" and cls.ok:
-            counts["zip_ok"] += 1
-        elif cls_kind == "UnityFS" and cls.ok:
-            counts["unityfs_ok"] += 1
-
-        # Save root copies of assetbundle_index / assetlinker_index for `ck-downloader index`
-        if cls_kind == "ZIP" and gpart in INDEX_KEYS:
-            for pw in (b"Kookie0551", ZIP_PASSWORD):
-                entries = parse_zip(dec, pw)
-                if entries and entries[0].crc_ok:
-                    (out_dir / f"{gpart}.json").write_bytes(entries[0].data)
-                    break
-
-        fname = _dec_filename(key, kind, used)
-        sub_dir = dec_dir / "protobuf" if kind == "protobuf" else dec_dir
-        sub_dir.mkdir(parents=True, exist_ok=True)
-        (sub_dir / fname).write_bytes(dec)
+        cls_kind, kind, scheme, valid, dec_rel = stage_decrypted_resource(
+            enc,
+            key=key,
+            dec_dir=dec_dir,
+            out_dir=out_dir,
+            used=used,
+            counts=counts,
+        )
 
         index_records.append(
             {
@@ -149,8 +89,8 @@ def run_extract(
                 "container": cls_kind,
                 "sniff": kind,
                 "scheme": scheme,
-                "valid": cls.ok,
-                "dec_file": f"protobuf/{fname}" if kind == "protobuf" else fname,
+                "valid": valid,
+                "dec_file": dec_rel,
             }
         )
         if i % 250 == 0:
@@ -176,14 +116,7 @@ def run_extract(
     if not save_dec:
         shutil.rmtree(dec_dir, ignore_errors=True)
 
-    saved = sum(
-        ext_stats.get(k, 0)
-        for k in ("png", "sprite_png", "text", "mesh", "video", "ogg", "zeml", "zip_entry", "fev", "json", "mono", "protobuf")
-    )
-    errors = sum(
-        ext_stats.get(k, 0)
-        for k in ("obj_err", "hard_fail", "fsb_parse_fail", "ogg_fail", "zip_fail", "zip_entry_fail", "ufs_load_fail")
-    ) + counts["missing"]
+    saved, errors = summarize_extract_stats(ext_stats, missing=counts["missing"], include_protobuf=True)
 
     summary = {
         "records": len(records),

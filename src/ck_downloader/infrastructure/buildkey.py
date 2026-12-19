@@ -18,7 +18,8 @@ from __future__ import annotations
 import base64
 import struct
 
-from .crypto import MK_DEFAULT, EPOCH_SALT, hkdf_sha256, chacha20_keystream
+from ..domain.eras import EPOCH_SALT, MK_DEFAULT, is_uuid36
+from .crypto import chacha20_keystream, hkdf_sha256
 
 
 def find_blob_candidates(mdf: bytes) -> list[tuple[int, str, bytes]]:
@@ -38,18 +39,6 @@ def find_blob_candidates(mdf: bytes) -> list[tuple[int, str, bytes]]:
         if len(raw) == 48:
             found.append((i, s.decode("ascii"), raw))
     return found
-
-
-def is_uuid36(b: bytes) -> bool:
-    try:
-        s = b.decode("ascii")
-    except Exception:
-        return False
-    return (
-        len(s) == 36
-        and all(c in "0123456789abcdef-" for c in s)
-        and s[8] == s[13] == s[18] == s[23] == "-"
-    )
 
 
 def derive_buildkey_from_blob(blob48: bytes,

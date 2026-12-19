@@ -6,7 +6,8 @@ import json
 import sys
 from pathlib import Path
 
-ALL_ASSET_TYPES = ("texture", "sprite", "text", "audio", "video", "mesh")
+from .domain.formats import ALL_ASSET_TYPES
+
 TYPE_CHOICES = [*ALL_ASSET_TYPES, "all"]
 
 
@@ -222,9 +223,9 @@ def main(argv: list[str] | None = None) -> int:
 
     try:
         if args.cmd == "versions":
-            from .infrastructure.catalog import list_catalog
+            from .application.catalog_ops import list_versions
 
-            entries = [e.to_dict() for e in list_catalog(era=args.era)]
+            entries = [e.to_dict() for e in list_versions(era=args.era)]
             if json_mode:
                 _dump_json(entries)
             else:
@@ -238,7 +239,7 @@ def main(argv: list[str] | None = None) -> int:
             return 0
 
         if args.cmd == "resolve":
-            from .infrastructure.registry import resolve_target
+            from .application.catalog_ops import resolve_target
 
             res = resolve_target(
                 version=args.version,
@@ -262,9 +263,9 @@ def main(argv: list[str] | None = None) -> int:
             return 0
 
         if args.cmd == "buildkey":
-            from .infrastructure.android_pkg import inspect_android_package
+            from .application.catalog_ops import inspect_package
 
-            info = inspect_android_package(Path(args.path))
+            info = inspect_package(Path(args.path))
             if json_mode:
                 _dump_json(info.to_dict())
             else:
@@ -274,8 +275,8 @@ def main(argv: list[str] | None = None) -> int:
             return 0 if (info.build_key or info.compat_key or info.version_name) else 1
 
         if args.cmd == "download":
+            from .application.catalog_ops import resolve_target
             from .application.download import run_download
-            from .infrastructure.registry import resolve_target
 
             target = resolve_target(
                 version=args.version,
@@ -519,9 +520,9 @@ def main(argv: list[str] | None = None) -> int:
             return 1 if (args.fail_on_new and res["new_live"]) else 0
 
         if args.cmd == "probe-registry":
-            from .infrastructure.registry import scan_registry
+            from .application.catalog_ops import probe_registry
 
-            rows = scan_registry(
+            rows = probe_registry(
                 args.versions or None,
                 host=args.host,
                 threads=args.threads,

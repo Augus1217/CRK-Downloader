@@ -5,26 +5,7 @@ or public registry endpoints (2020-2026, up through 7.11.202).
 """
 from __future__ import annotations
 
-from dataclasses import asdict, dataclass
-
-
-@dataclass(frozen=True)
-class CatalogEntry:
-    version: str
-    resource_hash: str
-    era: str  # "2021" | "legacy-json" | "zip"
-    build_key: str | None = None
-    prefix: str | None = None
-    cdn_host: str = "static.devscdn.com"
-    platform: str = "ios"
-    source: str = "public"
-    aliases: tuple[str, ...] = ()
-    notes: str = ""
-
-    def to_dict(self) -> dict:
-        d = asdict(self)
-        d["aliases"] = list(self.aliases)
-        return d
+from ..domain.models import CatalogEntry
 
 
 # Per-version-line BuildKeys for 7.0 - 7.11 (shared across patches in each line,

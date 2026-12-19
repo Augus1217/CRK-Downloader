@@ -6,42 +6,18 @@ import threading
 import time
 import urllib.error
 import urllib.request
-from dataclasses import asdict, dataclass
 from pathlib import Path
 from urllib.parse import urlparse
 
+from ..domain.eras import platform_of_version as platform_of
+from ..domain.models import CatalogEntry, ResolvedTarget
 from . import cdn
 from .android_pkg import inspect_android_package
-from .catalog import CatalogEntry, guess_buildkey, resolve_catalog
+from .catalog import guess_buildkey, resolve_catalog
 
 API_KEY = "hUXVC2TopfDs8Olnq3Jd"  # public client key embedded in 2021-2024 builds
 PROD_HOST = "account.prod.devsisters.cloud"
 QA_HOST = "account.qa.devsisters.cloud"
-
-
-@dataclass(frozen=True)
-class ResolvedTarget:
-    resource_hash: str
-    build_key: str | None = None
-    prefix: str | None = None
-    cdn_host: str = cdn.CDN_HOST
-    era: str | None = None
-    version: str | None = None
-    platform: str | None = None
-    source: str = "explicit"
-    compat_key: str | None = None
-    resource_key: str | None = None
-    entries_total: int | None = None
-    planned_bytes: int | None = None
-    notes: str = ""
-
-    def to_dict(self) -> dict:
-        return asdict(self)
-
-
-def platform_of(version: str) -> str:
-    """CRK patch numbers normally end in 1 on iOS and 2 on Android."""
-    return "android" if version.rsplit(".", 1)[-1].endswith("2") else "ios"
 
 
 def query_metadata(
