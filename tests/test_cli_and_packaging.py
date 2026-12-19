@@ -467,3 +467,19 @@ def test_cli_versions_and_resolve_json(capsys):
     res = json.loads(capsys.readouterr().out)
     assert res["version"] == "7.11.202"
     assert res["resource_hash"] == "w76yP7voHX1E6yxO"
+
+
+def test_cli_version_flag(capsys):
+    import ck_downloader
+
+    with pytest.raises(SystemExit) as ei:
+        cli_main(["--version"])
+    assert ei.value.code == 0
+    assert ck_downloader.__version__ in capsys.readouterr().out
+
+
+def test_extract_dec_missing_dir_exits_2(tmp_path, capsys):
+    out = tmp_path / "out"
+    assert cli_main(["extract-dec", str(tmp_path / "missing"), str(out)]) == 2
+    assert "not found" in capsys.readouterr().err
+    assert not out.exists()

@@ -686,6 +686,8 @@ def extract_dec_dir(
         do.update(images=False, sprites=False, audio=False, video=False, text=False, meshes=False, mono=True)
 
     dec, out = Path(dec_dir), Path(out_dir)
+    if not dec.is_dir():
+        raise FileNotFoundError(f"dec directory not found: {dec}")
     out.mkdir(parents=True, exist_ok=True)
     suffix = "_mono" if only_mono else ""
     if layout != "type":

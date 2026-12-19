@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "ck-downloader"
-version = "0.2.0"
+version = "0.2.1"
 description = "CookieRun: Kingdom asset downloader/extractor (XAPK/APKM/APK/IPA + DevPlay CDN)"
 requires-python = ">=3.10"
 dependencies = ["UnityPy>=1.25", "Pillow>=10", "requests>=2.28", "cloudscraper>=1.2.71"]

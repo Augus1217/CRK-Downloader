@@ -68,7 +68,7 @@ def fetch_latest_xapk(dest: Path, force: bool = False) -> tuple[Path, bool]:
     return dest, True
 
 
-def _manifest_fingerprint(xapk_path: Path, work_dir: Path) -> dict:
+def _manifest_fingerprint(xapk_path: Path, work_dir: Path) -> tuple[dict, list[dict]]:
     """Extract just metadata.zeson -> {hash: size} map (cheap fingerprint)."""
     from ..infrastructure import xapk
 

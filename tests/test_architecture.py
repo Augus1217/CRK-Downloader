@@ -90,7 +90,9 @@ def test_canonical_zip_passwords_live_only_in_domain():
     domain_eras = (ROOT / "domain" / "eras.py").read_text(encoding="utf-8")
     assert "Kookie0551" in domain_eras
     assert "6yC&Gq#HgmbQ6JQ6CktijiJK9?SjM!K8!zrd$trDc4" in domain_eras
-    for path in sorted(ROOT.rglob("*.py")):
+    repo_root = ROOT.parents[1]
+    paths = sorted(ROOT.rglob("*.py")) + sorted((repo_root / "scripts").glob("*.py"))
+    for path in paths:
         if path == ROOT / "domain" / "eras.py":
             continue
         text = path.read_text(encoding="utf-8")

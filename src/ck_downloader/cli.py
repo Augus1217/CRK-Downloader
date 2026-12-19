@@ -6,6 +6,7 @@ import json
 import sys
 from pathlib import Path
 
+from . import __version__
 from .domain.formats import ALL_ASSET_TYPES
 
 TYPE_CHOICES = [*ALL_ASSET_TYPES, "all"]
@@ -37,6 +38,7 @@ def build_parser() -> argparse.ArgumentParser:
         prog="ck-downloader",
         description="CookieRun: Kingdom asset downloader/extractor (XAPK/APKM/APK/IPA + DevPlay CDN)",
     )
+    ap.add_argument("--version", action="version", version=f"%(prog)s {__version__}")
     sub = ap.add_subparsers(dest="cmd", required=True)
 
     # ---- versions

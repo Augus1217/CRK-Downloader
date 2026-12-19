@@ -18,12 +18,18 @@ BuildKey 預設 7.11 = bda24e6c-a05c-4687-b82e-39d886b5d3fa（per-VERSION，新�
 BuildState blob 重推，方法見記憶 crk-cdn-endpoint-hunt）。
 """
 import hashlib, hmac, json, os, struct, sys, zipfile, io, urllib.request, argparse
+from pathlib import Path
+
+try:
+    from ck_downloader.domain.eras import ZIP_PASSWORD as ZIP_PW_INNER  # zeson 內層 ZipCrypto
+except ImportError:  # standalone checkout: fall back to the repo's src/ tree
+    sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'src'))
+    from ck_downloader.domain.eras import ZIP_PASSWORD as ZIP_PW_INNER
 
 SRV_TPL = 'https://static.devscdn.com/ck/resource/{rh}'
 BUILDKEY_711 = 'bda24e6c-a05c-4687-b82e-39d886b5d3fa'
 ZIP_PW_SALT = '1u05t4Obdu+YxKapFTxDZA=='
 LEGACY_SALT = 'qjtjtqjrjd!'
-ZIP_PW_INNER = '6yC&Gq#HgmbQ6JQ6CktijiJK9?SjM!K8!zrd$trDc4'  # zeson 內層 ZipCrypto
 
 # MK/S：7.11 metadata 的 PID 常數（A^B 與 EpochSalt）——跨版同名同值，但新版應重新抽取
 MK_DEFAULT = bytes.fromhex('73a345be1285412550fdffe182247cc4d95478f6fb6aa47556cc9c0ae5f32d58')

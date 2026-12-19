@@ -69,22 +69,6 @@ def decrypt_entry(
     )
 
 
-def _unique_name(name: str, used: set[str]) -> str:
-    if name not in used:
-        used.add(name)
-        return name
-    stem, dot, ext = name.rpartition(".")
-    if not dot:
-        stem, ext = name, ""
-    n = 2
-    while True:
-        cand = f"{stem}~{n}.{ext}" if ext else f"{stem}~{n}"
-        if cand not in used:
-            used.add(cand)
-            return cand
-        n += 1
-
-
 def _unique_path(dec_dir: Path, rel: str, used: set[str]) -> Path:
     rel = rel.replace("\\", "/")
     parent, _, base = rel.rpartition("/")
